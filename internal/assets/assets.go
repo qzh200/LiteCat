@@ -3,7 +3,7 @@ package assets
 
 import _ "embed"
 
-// IconPNG is the 128x128 app icon used for the window and the in-app brand.
+// IconPNG is the 256x256 app icon used for the window and the in-app brand.
 //
 //go:embed icon.png
 var IconPNG []byte
