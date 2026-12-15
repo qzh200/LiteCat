@@ -12,10 +12,13 @@ type cubeFace struct {
 	corners [4]vec3
 }
 
+// corners are ordered texture BL, BR, TR, TL as seen from outside with the
+// texture upright, so +X/-X faces are not mirrored and top-face textures put
+// north at the image top.
 var cubeFaces = [6]cubeFace{
-	{facePosX, vec3{1, 0, 0}, 0.86, [4]vec3{{1, 0, 0}, {1, 0, 1}, {1, 1, 1}, {1, 1, 0}}},
-	{faceNegX, vec3{-1, 0, 0}, 0.70, [4]vec3{{0, 0, 1}, {0, 0, 0}, {0, 1, 0}, {0, 1, 1}}},
-	{facePosY, vec3{0, 1, 0}, 1.00, [4]vec3{{0, 1, 0}, {1, 1, 0}, {1, 1, 1}, {0, 1, 1}}},
+	{facePosX, vec3{1, 0, 0}, 0.86, [4]vec3{{1, 0, 1}, {1, 0, 0}, {1, 1, 0}, {1, 1, 1}}},
+	{faceNegX, vec3{-1, 0, 0}, 0.70, [4]vec3{{0, 0, 0}, {0, 0, 1}, {0, 1, 1}, {0, 1, 0}}},
+	{facePosY, vec3{0, 1, 0}, 1.00, [4]vec3{{0, 1, 1}, {1, 1, 1}, {1, 1, 0}, {0, 1, 0}}},
 	{faceNegY, vec3{0, -1, 0}, 0.55, [4]vec3{{0, 0, 1}, {1, 0, 1}, {1, 0, 0}, {0, 0, 0}}},
 	{facePosZ, vec3{0, 0, 1}, 0.94, [4]vec3{{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}}},
 	{faceNegZ, vec3{0, 0, -1}, 0.78, [4]vec3{{1, 0, 0}, {0, 0, 0}, {0, 1, 0}, {1, 1, 0}}},
@@ -25,16 +28,36 @@ var cubeFaces = [6]cubeFace{
 // cube at world cell (x,y,z), in viewport DIPs. Used by UI overlays.
 func (p Projection) WireCubeDIP(x, y, z int) [][][2]float64 {
 	var out [][][2]float64
+	center := vec3{float64(x) + 0.5, float64(y) + 0.5, float64(z) + 0.5}
+	var toEye vec3
+	if p.Perspective {
+		toEye = vec3{p.Eye[0], p.Eye[1], p.Eye[2]}.sub(center)
+	}
 	for i := range cubeFaces {
 		f := &cubeFaces[i]
-		if f.dir.dot(p.Dir) <= 1e-6 {
+		if p.Perspective {
+			if f.dir.dot(toEye) <= 1e-6 {
+				continue
+			}
+		} else if f.dir.dot(p.Dir) <= 1e-6 {
 			continue
 		}
 		var loop [][2]float64
+		front := true
 		for ci := range 4 {
 			c := f.corners[ci]
-			dx, dy := p.ProjectDIP(float64(x)+c[0], float64(y)+c[1], float64(z)+c[2])
+			wx, wy, wz := float64(x)+c[0], float64(y)+c[1], float64(z)+c[2]
+			if p.Perspective {
+				if _, _, zc := p.CameraSpace(wx, wy, wz); zc <= 0.02 {
+					front = false
+					break
+				}
+			}
+			dx, dy := p.ProjectDIP(wx, wy, wz)
 			loop = append(loop, [2]float64{dx, dy})
+		}
+		if !front {
+			continue
 		}
 		loop = append(loop, loop[0])
 		out = append(out, loop)
@@ -54,7 +77,13 @@ func (p Projection) FaceQuadDIP(x, y, z int, face model.Vec3) ([][2]float64, boo
 		var loop [][2]float64
 		for ci := range 4 {
 			c := f.corners[ci]
-			dx, dy := p.ProjectDIP(float64(x)+c[0], float64(y)+c[1], float64(z)+c[2])
+			wx, wy, wz := float64(x)+c[0], float64(y)+c[1], float64(z)+c[2]
+			if p.Perspective {
+				if _, _, zc := p.CameraSpace(wx, wy, wz); zc <= 0.02 {
+					return nil, false
+				}
+			}
+			dx, dy := p.ProjectDIP(wx, wy, wz)
 			loop = append(loop, [2]float64{dx, dy})
 		}
 		return loop, true

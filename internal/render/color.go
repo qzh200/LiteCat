@@ -224,6 +224,13 @@ func buildExactColors() map[string][3]uint8 {
 	add(0x9A6B48, "cocoa")
 	add(0xC2A65A, "scaffolding")
 	add(0x5A5A5A, "observer")
+	add(0xC49A76, "player_head", "player_wall_head")
+	add(0xD8D4C8, "skeleton_skull", "skeleton_wall_skull")
+	add(0x3A3A3A, "wither_skeleton_skull", "wither_skeleton_wall_skull")
+	add(0x5F8A4E, "zombie_head", "zombie_wall_head")
+	add(0x6FAE52, "creeper_head", "creeper_wall_head")
+	add(0x2A2630, "dragon_head", "dragon_wall_head")
+	add(0xC58A8E, "piglin_head", "piglin_wall_head")
 	add(0x6B4A3A, "note_block", "jukebox")
 	add(0x2F2F5A, "enchanting_table", "crying_obsidian")
 	add(0xA0A0A0, "smooth_stone_slab")
@@ -369,7 +376,7 @@ var materialSuffixes = []string{
 
 func specialAlpha(base string) (uint8, bool) {
 	switch {
-	case strings.Contains(base, "water"):
+	case strings.Contains(base, "water") || base == "bubble_column":
 		return 165, true
 	case base == "lava":
 		return 255, true

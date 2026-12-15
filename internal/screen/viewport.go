@@ -71,7 +71,7 @@ func (s *State) viewportToolbar(c *ui.Context, tk *theme.Tokens) {
 			s.zoomBy(0.8)
 		}
 		ui.Spacer(c).Grow(1)
-		if s.scene != nil && s.scene.Truncated {
+		if (s.scene != nil && s.scene.Truncated) || s.drawTruncated {
 			pill(c, "方块过多，已简化显示", ui.RGBA(255, 180, 0, 0.16), tk.Warning)
 			ui.Box(c).Width(4)
 		}
@@ -202,12 +202,13 @@ func (s *State) paintViewport(c *ui.Context, tk *theme.Tokens, p *ui.Painter, r 
 		Radius: r.W * 0.72,
 	}, 0)
 
-	if !s.hasGeometry() || s.bitmap == nil || !s.frameValid {
+	if !s.hasGeometry() || !s.frameValid {
 		return
 	}
-	p.Image(s.bitmap, r, ui.FillBox)
-
 	proj := s.frame.Projection
+	p.Clip(r, 0, func() {
+		s.drawScene(p, r, proj)
+	})
 	accent := brandColor(tk)
 	projPoint := func(x, y float64) (float32, float32) {
 		return r.X + float32(x), r.Y + float32(y)
@@ -337,18 +338,18 @@ func (s *State) handleViewportInput(ev ui.InputEvent, w, h float32) bool {
 			if s.pressMoved {
 				switch s.dragMode {
 				case dragOrbit:
+					// Content follows the cursor: dragging down raises the
+					// camera (shows more of the top), dragging right turns the
+					// model to the right.
 					s.Camera.Yaw -= float64(dx) * 0.009
-					s.Camera.Pitch -= float64(dy) * 0.009
+					s.Camera.Pitch += float64(dy) * 0.009
 					s.Camera = s.Camera.Clamp()
 					s.Hover = nil
 					s.invalidateCamera()
 				case dragPan:
-					s.Camera.PanX += float64(dx)
-					s.Camera.PanY += float64(dy)
-					s.Camera.PanX = math.Max(-4000, math.Min(4000, s.Camera.PanX))
-					s.Camera.PanY = math.Max(-4000, math.Min(4000, s.Camera.PanY))
-					s.Hover = nil
-					s.invalidateCamera()
+					// All pan buttons move the content with the cursor on
+					// both axes.
+					s.panContent(float64(dx), float64(dy))
 				}
 			}
 			return true
@@ -377,7 +378,7 @@ func (s *State) handleViewportInput(ev ui.InputEvent, w, h float32) bool {
 		}
 		return true
 	case ui.InputScroll:
-		if !s.hasGeometry() || ev.DY == 0 {
+		if !s.hasGeometry() || (ev.DX == 0 && ev.DY == 0) {
 			return s.hasGeometry()
 		}
 		s.zoomAt(math.Exp(-float64(ev.DY)*0.0015), ev.X, ev.Y, w, h)

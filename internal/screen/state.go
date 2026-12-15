@@ -2,10 +2,10 @@ package screen
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
@@ -63,16 +63,14 @@ type State struct {
 	ExportFormat model.Format
 
 	// Render caches.
-	scene       *render.Scene
-	sceneDoc    *model.Document
-	sceneFilter render.LayerFilter
-	frame       render.Frame
-	frameValid  bool
-	frameW      int
-	frameH      int
-	bitmap      *ui.Bitmap
-	bitmapW     int
-	bitmapH     int
+	scene         *render.Scene
+	sceneDoc      *model.Document
+	sceneFilter   render.LayerFilter
+	frame         render.Frame
+	frameValid    bool
+	frameW        int
+	frameH        int
+	drawTruncated bool
 
 	// Pointer interaction.
 	Hover      *render.Hit
@@ -424,12 +422,22 @@ func (s *State) resetCamera() {
 
 func (s *State) topView() {
 	s.Camera = render.Camera{Yaw: 0, Pitch: 1.35, Zoom: 1}
+	s.Hover = nil
 	s.invalidateCamera()
 }
 
 func (s *State) rotateYaw(delta float64) {
 	s.Camera.Yaw += delta
 	s.Camera = s.Camera.Clamp()
+	s.invalidateCamera()
+}
+
+// panContent moves the rendered scene by (dx, dy) viewport DIPs, clamped to
+// keep the model reachable.
+func (s *State) panContent(dx, dy float64) {
+	s.Camera.PanX = math.Max(-4000, math.Min(4000, s.Camera.PanX+dx))
+	s.Camera.PanY = math.Max(-4000, math.Min(4000, s.Camera.PanY+dy))
+	s.Hover = nil
 	s.invalidateCamera()
 }
 
@@ -470,7 +478,7 @@ func (s *State) zoomAt(factor float64, x, y, w, h float32) {
 }
 
 // ensureFrame rebuilds the scene when the document/filter changed and
-// rerenders the software image when the camera or viewport size changed.
+// refreshes the projection when the camera or viewport size changed.
 func (s *State) ensureFrame(dipW, dipH int) {
 	if !s.hasGeometry() || dipW < 8 || dipH < 8 {
 		s.frameValid = false
@@ -492,15 +500,12 @@ func (s *State) ensureFrame(dipW, dipH int) {
 		s.frameValid = false
 	}
 	if !s.frameValid || s.frameW != dipW || s.frameH != dipH {
-		s.frame = render.Render(s.scene, s.Camera, dipW, dipH, 1, render.DefaultRenderOptions())
+		s.frame = render.Frame{
+			Projection: render.BuildProjection(s.bounds(), s.Camera, dipW, dipH, 1),
+			Truncated:  s.scene != nil && s.scene.Truncated,
+		}
 		s.frameW, s.frameH = dipW, dipH
 		s.frameValid = true
-		if s.bitmap == nil || s.bitmapW != dipW || s.bitmapH != dipH {
-			s.bitmap = ui.NewBitmap(s.frame.Image)
-			s.bitmapW, s.bitmapH = dipW, dipH
-		} else {
-			s.bitmap.Update(s.frame.Image)
-		}
 	}
 }
 

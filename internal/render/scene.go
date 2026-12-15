@@ -26,13 +26,39 @@ type Voxel struct {
 	AO      uint64
 }
 
+// BlockTextures holds the textures used by one block state. Parts[0] is the
+// default six-face cube set; later parts are extra per-box face sets (lever
+// base/handle, ladder faces). Extra holds standalone tiles for ModelQuads.
+type BlockTextures struct {
+	Parts [][6]*Texture
+	Extra []*Texture
+}
+
+func (bt *BlockTextures) face(part, face int) *Texture {
+	if part < 0 || part >= len(bt.Parts) {
+		return nil
+	}
+	f := &bt.Parts[part]
+	if face < 0 || face >= 6 {
+		return nil
+	}
+	return f[face]
+}
+
+func (bt *BlockTextures) extra(i int) *Texture {
+	if i < 0 || i >= len(bt.Extra) {
+		return nil
+	}
+	return bt.Extra[i]
+}
+
 // Scene is a culled snapshot of visible blocks for one document revision and
 // layer filter. Bounds is always the full document bounds so the camera stays
 // stable when a layer filter changes.
 type Scene struct {
 	Bounds    model.Bounds
 	Voxels    []Voxel
-	TexSets   [][6]*Texture
+	TexSets   []BlockTextures
 	Shapes    []Shape
 	Truncated bool
 }
@@ -77,6 +103,8 @@ func BuildScene(doc *model.Document, filter LayerFilter) *Scene {
 
 	type blockInfo struct {
 		boxes      []Box
+		boxParts   []uint8
+		quads      []ModelQuad
 		shapeKey   string
 		fullOpaque bool
 		cross      bool
@@ -89,20 +117,21 @@ func BuildScene(doc *model.Document, filter LayerFilter) *Scene {
 		if info, ok := infoCache[key]; ok {
 			return info
 		}
-		info := &blockInfo{}
-		if isCrossState(st) {
-			info.cross = true
-			info.shapeKey = "cross"
-		} else {
-			info.boxes, info.shapeKey = shapeForState(st)
-			info.fullOpaque = isFullShape(info.boxes) && StateColor(st).A >= 245
+		model := buildBlockModel(st)
+		info := &blockInfo{
+			boxes:      model.boxes,
+			boxParts:   model.boxParts,
+			quads:      model.quads,
+			shapeKey:   model.shapeKey,
+			fullOpaque: model.fullOpaque,
+			cross:      model.cross,
 		}
 		if ts, ok := texIndex[key]; ok {
 			info.texSet = ts
 		} else {
 			tsID := uint32(len(scene.TexSets))
 			texIndex[key] = tsID
-			scene.TexSets = append(scene.TexSets, TexturesForState(st))
+			scene.TexSets = append(scene.TexSets, model.tex)
 			info.texSet = tsID
 		}
 		infoCache[key] = info
@@ -190,7 +219,7 @@ scan:
 						continue
 					}
 					info := infoFor(st)
-					if !info.cross && len(info.boxes) == 0 {
+					if !info.cross && len(info.boxes) == 0 && len(info.quads) == 0 {
 						continue
 					}
 					world := model.Vec3{X: r.Origin.X + x, Y: wy, Z: r.Origin.Z + z}
@@ -212,7 +241,7 @@ scan:
 						continue
 					}
 					masks := make([]uint8, len(info.boxes))
-					any := false
+					any := len(info.quads) > 0
 					var aoBits uint64
 					for bi, box := range info.boxes {
 						var mask uint8
@@ -257,9 +286,11 @@ scan:
 						shapeID = uint32(len(scene.Shapes))
 						shapeIndex[shapeKeyStr] = shapeID
 						scene.Shapes = append(scene.Shapes, Shape{
-							Key:   info.shapeKey,
-							Boxes: append([]Box(nil), info.boxes...),
-							Masks: append([]uint8(nil), masks...),
+							Key:      info.shapeKey,
+							Boxes:    append([]Box(nil), info.boxes...),
+							Masks:    append([]uint8(nil), masks...),
+							BoxParts: append([]uint8(nil), info.boxParts...),
+							Quads:    append([]ModelQuad(nil), info.quads...),
 						})
 					}
 					scene.Voxels = append(scene.Voxels, Voxel{

@@ -13,14 +13,29 @@ type Box struct {
 	X1, Y1, Z1 float64
 }
 
+// ModelQuad is a block-local textured quad used for flat sprites (rails,
+// redstone dust, tripwire). Pts follow the cubeFaces corner order: texture
+// bottom-left, bottom-right, top-right, top-left. Tex indexes the block's
+// Extra texture list.
+type ModelQuad struct {
+	Pts      [4][3]float64
+	Tex      uint8
+	Shade    float64
+	TwoSided bool
+}
+
 // Shape is an interned shape instance: boxes plus per-box exposed face masks
-// (bits match facePosX … faceNegZ). Cross shapes draw two diagonal planes
-// textured with the block's +Z texture instead of boxes.
+// (bits match facePosX … faceNegZ). BoxParts optionally selects a per-box
+// texture part (0 = default six-face set). Quads are additional textured
+// planes. Cross shapes draw two diagonal planes textured with the block's +Z
+// texture instead of boxes.
 type Shape struct {
-	Key   string
-	Boxes []Box
-	Masks []uint8
-	Cross bool
+	Key      string
+	Boxes    []Box
+	Masks    []uint8
+	BoxParts []uint8
+	Quads    []ModelQuad
+	Cross    bool
 }
 
 // fullBoxes is the unit cube used by ordinary blocks.
@@ -66,10 +81,13 @@ func isCrossState(st model.BlockState) bool {
 	if i := strings.IndexByte(name, ':'); i >= 0 {
 		name = name[i+1:]
 	}
-	if name == "" {
+	if name == "" || strings.HasPrefix(name, "potted_") {
 		return false
 	}
 	if crossBlocks[name] {
+		return true
+	}
+	if strings.HasSuffix(name, "_coral_fan") || strings.HasSuffix(name, "_coral") {
 		return true
 	}
 	return strings.HasSuffix(name, "_sapling") || strings.HasSuffix(name, "_tulip") ||
@@ -92,10 +110,10 @@ var crossBlocks = map[string]bool{
 	"nether_wart": true, "sweet_berry_bush": true, "cave_vines": true,
 	"cave_vines_plant": true, "weeping_vines": true, "weeping_vines_plant": true,
 	"twisting_vines": true, "twisting_vines_plant": true, "vine": true,
-	"glow_lichen": true, "hanging_roots": true, "small_dripleaf": true,
-	"big_dripleaf": true, "pitcher_plant": true, "torchflower": true,
-	"torchflower_crop": true, "pitcher_crop": true, "pink_petals": true,
-	"wildflowers": true, "leaf_litter": false,
+	"glow_lichen": true, "hanging_roots": true,
+	"pitcher_plant": true, "torchflower": true,
+	"torchflower_crop": true, "pitcher_crop": true, "leaf_litter": false,
+	"kelp": true, "kelp_plant": true, "sculk_vein": true,
 }
 
 // shapeForState returns the visual geometry for a block state. Most blocks
@@ -336,7 +354,7 @@ func shapeForState(st model.BlockState) ([]Box, string) {
 		return boxes, key
 	case name == "torch" || name == "redstone_torch" || name == "soul_torch" || name == "copper_torch":
 		return []Box{{7.0 / 16.0, 0, 7.0 / 16.0, 9.0 / 16.0, 10.0 / 16.0, 9.0 / 16.0}}, "torch:" + name
-	case name == "wall_torch" || name == "redstone_wall_torch" || name == "soul_wall_torch":
+	case name == "wall_torch" || name == "redstone_wall_torch" || name == "soul_wall_torch" || name == "copper_wall_torch":
 		box := Box{7.0 / 16.0, 3.0 / 16.0, 14.0 / 16.0, 9.0 / 16.0, 13.0 / 16.0, 1}
 		switch props["facing"] {
 		case "south":
@@ -389,14 +407,16 @@ func shapeForState(st model.BlockState) ([]Box, string) {
 		}
 		return []Box{base, handle}, "lever:" + name + ":" + face + ":" + props["facing"]
 	case name == "ladder":
-		box := Box{0, 0, 0, 2.0 / 16.0, 1, 1}
+		// facing points away from the supporting wall, so the thin plate sits
+		// against the opposite block edge.
+		box := Box{0, 0, 14.0 / 16.0, 1, 1, 1}
 		switch props["facing"] {
 		case "south":
-			box.X0, box.X1 = 14.0/16.0, 1
-		case "west":
-			box = Box{0, 0, 14.0 / 16.0, 1, 1, 1}
-		case "east":
 			box = Box{0, 0, 0, 1, 1, 2.0 / 16.0}
+		case "east":
+			box = Box{0, 0, 0, 2.0 / 16.0, 1, 1}
+		case "west":
+			box = Box{14.0 / 16.0, 0, 0, 1, 1, 1}
 		}
 		return []Box{box}, "ladder:" + name + ":" + props["facing"]
 	case strings.HasSuffix(name, "_sign"):

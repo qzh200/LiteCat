@@ -137,7 +137,7 @@ func Render(scene *Scene, cam Camera, dipW, dipH int, pixelScale float64, opts R
 		texSet := scene.TexSets[v.TexSet]
 		frame.BlocksDrawn++
 		if shape.Cross {
-			tex := texSet[4]
+			tex := texSet.face(0, 4)
 			if tex == nil {
 				continue
 			}
@@ -159,12 +159,16 @@ func Render(scene *Scene, cam Camera, dipW, dipH int, pixelScale float64, opts R
 			if mask == 0 {
 				continue
 			}
+			partIdx := 0
+			if bi < len(shape.BoxParts) {
+				partIdx = int(shape.BoxParts[bi])
+			}
 			for vi := range visibleCount {
 				fi := visible[vi]
 				if mask&(1<<uint(fi)) == 0 {
 					continue
 				}
-				tex := texSet[fi]
+				tex := texSet.face(partIdx, fi)
 				if tex == nil {
 					continue
 				}
@@ -188,6 +192,30 @@ func Render(scene *Scene, cam Camera, dipW, dipH int, pixelScale float64, opts R
 					target.rasterOpaque(&q)
 					frame.FacesDrawn++
 				}
+			}
+		}
+		for qi := range shape.Quads {
+			mq := &shape.Quads[qi]
+			tex := texSet.extra(int(mq.Tex))
+			if tex == nil {
+				continue
+			}
+			a := vec3{mq.Pts[1][0] - mq.Pts[0][0], mq.Pts[1][1] - mq.Pts[0][1], mq.Pts[1][2] - mq.Pts[0][2]}
+			b := vec3{mq.Pts[3][0] - mq.Pts[0][0], mq.Pts[3][1] - mq.Pts[0][1], mq.Pts[3][2] - mq.Pts[0][2]}
+			if !mq.TwoSided && a.cross(b).dot(proj.Dir) <= 1e-6 {
+				continue
+			}
+			var pts3 [4]vec3
+			for ci := range 4 {
+				pts3[ci] = vec3{mq.Pts[ci][0], mq.Pts[ci][1], mq.Pts[ci][2]}
+			}
+			var fullAO [4]uint8 = [4]uint8{3, 3, 3, 3}
+			q := makeQuad(float64(v.X), float64(v.Y), float64(v.Z), pts3, tex, mq.Shade, fullAO)
+			if q.translucent {
+				pending = append(pending, pendingQuad{q: q, depth: quadDepth(q)})
+			} else {
+				target.rasterOpaque(&q)
+				frame.FacesDrawn++
 			}
 		}
 	}

@@ -80,7 +80,7 @@ func (s *State) view(c *ui.Context) {
 		s.exportModal(c, tk)
 		feedback.ToastHost(c, feedback.ToastHostProps{Placement: feedback.ToastBottomRight})
 	})
-	if s.needsFrame || s.dragActive {
+	if s.needsFrame {
 		s.needsFrame = false
 		c.AnimationFrame()
 	}

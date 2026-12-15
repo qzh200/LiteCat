@@ -377,6 +377,8 @@ func officialCandidates(st model.BlockState, ns, base string, face int) ([]strin
 		default:
 			return tryExact("cake_side")
 		}
+	case base == "bubble_column":
+		return []string{"water_still"}, tintWater, 180
 	case base == "cauldron" || base == "water_cauldron" || base == "lava_cauldron" || base == "powder_snow_cauldron":
 		switch face {
 		case 2:
@@ -457,6 +459,8 @@ func officialCandidates(st model.BlockState, ns, base string, face int) ([]strin
 			return tryExact("redstone_torch")
 		}
 		return tryExact("redstone_torch_off", "redstone_torch")
+	case base == "bamboo_sapling":
+		return tryExact("bamboo_stage0")
 	case base == "torch" || base == "wall_torch":
 		return tryExact("torch")
 	case base == "soul_torch" || base == "soul_wall_torch":
@@ -562,6 +566,11 @@ func officialCandidates(st model.BlockState, ns, base string, face int) ([]strin
 			}
 		}
 		return materialCandidates(stem), tintNone, 0
+	case base == "tall_seagrass":
+		if props["half"] == "upper" {
+			return tryExact("tall_seagrass_top", base)
+		}
+		return tryExact("tall_seagrass_bottom", base)
 	case base == "tall_grass" || base == "large_fern" || base == "sunflower" || base == "lilac" ||
 		base == "rose_bush" || base == "peony" || base == "pitcher_plant":
 		if base == "large_fern" || base == "sunflower" || base == "lilac" || base == "rose_bush" ||
