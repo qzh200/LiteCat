@@ -1,0 +1,16 @@
+# Reference clones / experiments
+.scratch/
+
+# Build output
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+
+# Editor / OS noise
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
