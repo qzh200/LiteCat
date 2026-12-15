@@ -15,6 +15,7 @@ type Tool int
 const (
 	ToolSelect Tool = iota
 	ToolPaint
+	ToolPlace
 	ToolFill
 	ToolErase
 	ToolEyedropper
@@ -179,27 +180,50 @@ func (a *App) PickActiveAt(regionIdx, x, y, z int) bool {
 // PaintAt replaces one cell with the active block. It returns how many cells
 // changed (0 or 1).
 func (a *App) PaintAt(regionIdx, x, y, z int) int {
-	if a.Doc == nil || regionIdx < 0 || regionIdx >= len(a.Doc.Regions) {
-		return 0
-	}
-	r := a.Doc.Regions[regionIdx]
-	if !r.InBounds(x, y, z) {
-		return 0
-	}
-	newIdx := r.Intern(a.ActiveBlock)
-	idx := r.Index(x, y, z)
-	oldIdx := r.Blocks[idx]
-	if oldIdx == newIdx {
-		return 0
-	}
-	a.push(Batch{Label: "绘制", Changes: []Change{{Region: regionIdx, Index: idx, Old: oldIdx, New: newIdx}}})
-	r.Blocks[idx] = newIdx
-	a.afterEdit()
-	return 1
+	return a.applyCell(regionIdx, x, y, z, a.ActiveBlock, "绘制")
 }
 
 // EraseAt replaces one cell with air.
 func (a *App) EraseAt(regionIdx, x, y, z int) int {
+	return a.applyCell(regionIdx, x, y, z, model.AirState(), "擦除")
+}
+
+// PlaceAt puts the active block into the empty cell adjacent to the clicked
+// face. It refuses targets outside the region bounds or already occupied.
+func (a *App) PlaceAt(regionIdx, x, y, z int, face model.Vec3) (int, error) {
+	if a.Doc == nil || regionIdx < 0 || regionIdx >= len(a.Doc.Regions) {
+		return 0, fmt.Errorf("无效的区域")
+	}
+	if absInt(face.X)+absInt(face.Y)+absInt(face.Z) != 1 {
+		return 0, fmt.Errorf("无效的放置方向")
+	}
+	r := a.Doc.Regions[regionIdx]
+	if !r.InBounds(x, y, z) {
+		return 0, fmt.Errorf("坐标超出区域")
+	}
+	tx, ty, tz := x+face.X, y+face.Y, z+face.Z
+	if !r.InBounds(tx, ty, tz) {
+		return 0, fmt.Errorf("目标位置超出区域范围")
+	}
+	if st := r.StateAt(tx, ty, tz); !st.IsAir() {
+		return 0, fmt.Errorf("目标位置已被 %s 占用", st.String())
+	}
+	if a.ActiveBlock.IsAir() {
+		return 0, nil
+	}
+	n := a.applyCell(regionIdx, tx, ty, tz, a.ActiveBlock, "放置")
+	return n, nil
+}
+
+func absInt(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
+}
+
+// applyCell writes state into a cell as one undoable action.
+func (a *App) applyCell(regionIdx, x, y, z int, state model.BlockState, label string) int {
 	if a.Doc == nil || regionIdx < 0 || regionIdx >= len(a.Doc.Regions) {
 		return 0
 	}
@@ -207,14 +231,13 @@ func (a *App) EraseAt(regionIdx, x, y, z int) int {
 	if !r.InBounds(x, y, z) {
 		return 0
 	}
-	air := model.AirState()
-	newIdx := r.Intern(air)
+	newIdx := r.Intern(state)
 	idx := r.Index(x, y, z)
 	oldIdx := r.Blocks[idx]
 	if oldIdx == newIdx {
 		return 0
 	}
-	a.push(Batch{Label: "擦除", Changes: []Change{{Region: regionIdx, Index: idx, Old: oldIdx, New: newIdx}}})
+	a.push(Batch{Label: label, Changes: []Change{{Region: regionIdx, Index: idx, Old: oldIdx, New: newIdx}}})
 	r.Blocks[idx] = newIdx
 	a.afterEdit()
 	return 1

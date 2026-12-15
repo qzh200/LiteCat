@@ -118,6 +118,39 @@ func TestPickAndFillConnectivity(t *testing.T) {
 	}
 }
 
+func TestPlaceAtAdjacentFace(t *testing.T) {
+	a := New(testDoc(), "")
+	// Fill the 3x3x1 region with air first by erasing (or build a fresh region).
+	doc := model.NewDocument(model.FormatLitematic)
+	r := model.EmptyRegion("r", model.Vec3{}, model.Vec3{X: 2, Y: 1, Z: 2})
+	r.SetLocal(0, 0, 0, r.Intern(model.BlockState{Name: "minecraft:stone"}))
+	doc.AddRegion(r)
+	a = New(doc, "")
+	a.SetActiveBlock(model.BlockState{Name: "minecraft:oak_planks"})
+	if n, err := a.PlaceAt(0, 0, 0, 0, model.Vec3{X: 1}); err != nil || n != 1 {
+		t.Fatalf("place = %d, %v", n, err)
+	}
+	if got := r.StateAt(1, 0, 0); got.Name != "minecraft:oak_planks" {
+		t.Fatalf("placed block = %v", got)
+	}
+	// Target occupied: refuses without change.
+	if _, err := a.PlaceAt(0, 0, 0, 0, model.Vec3{X: 1}); err == nil {
+		t.Fatal("placing into occupied cell accepted")
+	}
+	// Staircase out of region bounds: refuses.
+	if _, err := a.PlaceAt(0, 0, 0, 0, model.Vec3{X: -1}); err == nil {
+		t.Fatal("placing outside region accepted")
+	}
+	// Invalid face vector refused.
+	if _, err := a.PlaceAt(0, 0, 0, 0, model.Vec3{X: 1, Y: 1}); err == nil {
+		t.Fatal("diagonal face accepted")
+	}
+	a.Undo()
+	if !r.StateAt(1, 0, 0).IsAir() {
+		t.Fatalf("place undo failed: %v", r.StateAt(1, 0, 0))
+	}
+}
+
 func TestFillAcrossLayers(t *testing.T) {
 	doc := model.NewDocument(model.FormatLitematic)
 	r := model.EmptyRegion("r", model.Vec3{}, model.Vec3{X: 40, Y: 30, Z: 20})
@@ -203,7 +236,7 @@ func TestOpenFailureKeepsState(t *testing.T) {
 
 func TestSaveModdedSchematicWarning(t *testing.T) {
 	doc := model.NewDocument(model.FormatLitematic)
-	r := model.EmptyRegion("r", model.Vec3{}, model.Vec3{1, 1, 1})
+	r := model.EmptyRegion("r", model.Vec3{}, model.Vec3{X: 1, Y: 1, Z: 1})
 	r.SetLocal(0, 0, 0, r.Intern(model.BlockState{Name: "mymod:reactor"}))
 	doc.AddRegion(r)
 	a := New(doc, "")
