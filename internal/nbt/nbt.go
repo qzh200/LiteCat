@@ -223,7 +223,6 @@ func (v Value) Clone() Value {
 	return out
 }
 
-// Container compression kinds.
 // DebugString renders a compact structural summary for tests and diagnostics.
 func (v Value) DebugString() string {
 	var write func(sb *strings.Builder, val Value)
@@ -385,13 +384,6 @@ func EncodeContainer(payload []byte, comp Compression) ([]byte, error) {
 		return buf.Bytes(), nil
 	}
 	return nil, ErrBadTag
-}
-
-// Decode parses a raw (uncompressed) NBT document whose root is expected to be
-// a compound. It returns the root compound and its tag name.
-func DecodeCloned(data []byte) (Value, string, error) {
-	root, name, err := Decode(append([]byte(nil), data...))
-	return root, name, err
 }
 
 // Decode parses a raw NBT document. The input slice is not retained.

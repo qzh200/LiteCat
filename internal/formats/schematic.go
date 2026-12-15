@@ -2,6 +2,7 @@ package formats
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"litecat/internal/model"
@@ -143,7 +144,7 @@ func encodeSchematic(doc *model.Document) (EncodeResult, error) {
 		for name := range unmapped {
 			names = append(names, name)
 		}
-		sortStrings(names)
+		sort.Strings(names)
 		shown := names
 		if len(shown) > 5 {
 			shown = append(shown[:5], fmt.Sprintf("… 共 %d 种", len(names)))
@@ -169,12 +170,4 @@ func encodeSchematic(doc *model.Document) (EncodeResult, error) {
 		return EncodeResult{}, err
 	}
 	return EncodeResult{Data: data, Warnings: warnings}, nil
-}
-
-func sortStrings(s []string) {
-	for i := 1; i < len(s); i++ {
-		for j := i; j > 0 && s[j] < s[j-1]; j-- {
-			s[j], s[j-1] = s[j-1], s[j]
-		}
-	}
 }

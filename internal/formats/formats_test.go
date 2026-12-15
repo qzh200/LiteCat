@@ -7,6 +7,7 @@ import (
 
 	"litecat/internal/model"
 	"litecat/internal/nbt"
+	"litecat/internal/sample"
 )
 
 func mustEncodeNBT(t *testing.T, rootName string, root nbt.Value) []byte {
@@ -594,6 +595,60 @@ func TestDetectFormatFromContent(t *testing.T) {
 		}
 		if doc.NonAirCount() != 2 {
 			t.Fatalf("%s non-air = %d", f, doc.NonAirCount())
+		}
+	}
+}
+
+func TestHouseRoundTripAllFormats(t *testing.T) {
+	doc := sample.BuildHouse()
+	b := doc.Bounds()
+	size := b.Size()
+	for _, f := range model.AllFormats {
+		res, err := Encode(doc, f)
+		if err != nil {
+			t.Fatalf("%s encode: %v", f, err)
+		}
+		if len(res.Warnings) > 0 {
+			t.Fatalf("%s unexpected warnings: %v", f, res.Warnings)
+		}
+		back, err := Decode(res.Data, "")
+		if err != nil {
+			t.Fatalf("%s decode: %v", f, err)
+		}
+		if back.Format != f {
+			t.Fatalf("%s detected as %s", f, back.Format)
+		}
+		if back.NonAirCount() != doc.NonAirCount() {
+			t.Fatalf("%s non-air = %d, want %d", f, back.NonAirCount(), doc.NonAirCount())
+		}
+		if back.Bounds().Size() != size {
+			// Legacy .schematic uses a bounding box too, so all formats should
+			// preserve the house bounding box exactly.
+			t.Fatalf("%s bounds = %v, want %v", f, back.Bounds().Size(), size)
+		}
+		r := back.Regions[0]
+		src := doc.Regions[0]
+		for y := range size.Y {
+			for z := range size.Z {
+				for x := range size.X {
+					want := src.StateAt(x, y, z)
+					got := r.StateAt(x, y, z)
+					if want.IsAir() != got.IsAir() {
+						t.Fatalf("%s cell (%d,%d,%d): air mismatch %v vs %v", f, x, y, z, got, want)
+					}
+					if want.IsAir() {
+						continue
+					}
+					if f == model.FormatSchematic {
+						// Classic format stores no modern properties; names must survive.
+						if got.Name != want.Name {
+							t.Fatalf("%s cell (%d,%d,%d): got %v, want name %s", f, x, y, z, got, want.Name)
+						}
+					} else if !got.Equal(want) {
+						t.Fatalf("%s cell (%d,%d,%d): got %v, want %v", f, x, y, z, got, want)
+					}
+				}
+			}
 		}
 	}
 }

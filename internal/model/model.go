@@ -51,7 +51,6 @@ type BlockState struct {
 	Legacy *Legacy
 }
 
-// AirState is the canonical air state.
 // SortedKeys returns the keys of a property map in canonical order.
 func SortedKeys(props map[string]string) []string {
 	if len(props) == 0 {

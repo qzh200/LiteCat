@@ -19,7 +19,7 @@ type EncodeResult struct {
 // Decode parses bytes in the given format. If format is empty it is detected
 // from the container's structure.
 func Decode(data []byte, format model.Format) (*model.Document, error) {
-	root, rootName, comp, err := nbt.DecodeAny(data)
+	root, _, _, err := nbt.DecodeAny(data)
 	if err != nil {
 		return nil, fmt.Errorf("读取 NBT 失败: %w", err)
 	}
@@ -49,8 +49,6 @@ func Decode(data []byte, format model.Format) (*model.Document, error) {
 		return nil, err
 	}
 	doc.Format = format
-	_ = rootName
-	_ = comp
 	return doc, nil
 }
 

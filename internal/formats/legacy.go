@@ -117,7 +117,7 @@ func buildLegacyTables() (map[uint16]legacyDef, map[string]legacyKey) {
 		196: "acacia_door", 197: "dark_oak_door", 198: "end_rod", 199: "chorus_plant",
 		200: "chorus_flower", 201: "purpur_block", 202: "purpur_pillar", 203: "purpur_stairs",
 		204: "purpur_block", 205: "purpur_slab", 206: "end_stone_bricks", 207: "beetroots",
-		208: "grass_path", 209: "end_gateway", 210: "repeating_command_block",
+		208: "dirt_path", 209: "end_gateway", 210: "repeating_command_block",
 		211: "chain_command_block", 212: "frosted_ice", 213: "magma",
 		214: "nether_wart_block", 215: "red_nether_brick", 216: "bone_block",
 		217: "structure_void", 218: "observer", 255: "structure_block",
