@@ -14,9 +14,10 @@ type RenderOptions struct {
 	DrawEdges bool
 }
 
-// DefaultRenderOptions turns on the floor grid and crisp block edges.
+// DefaultRenderOptions keeps the canvas clean; textures and shading provide
+// block detail, like the reference viewer.
 func DefaultRenderOptions() RenderOptions {
-	return RenderOptions{DrawGrid: true, DrawEdges: true}
+	return RenderOptions{DrawGrid: false, DrawEdges: false}
 }
 
 // Frame is one rendered viewport image and its projection for overlays/picking.
@@ -28,9 +29,37 @@ type Frame struct {
 	Truncated   bool
 }
 
+type point struct{ x, y float64 }
+
+// quad is one textured face ready for rasterization. pts order is bottom-left,
+// bottom-right, top-right, top-left, matching cubeFaces corner order; depths
+// and AO levels use the same corner order.
+type quad struct {
+	pts         [4]point
+	depths      [4]float64
+	tex         *Texture
+	shade       float64
+	ao          [4]uint8
+	translucent bool
+}
+
+type pendingQuad struct {
+	q     quad
+	depth float64
+}
+
+type rasterTarget struct {
+	img  *image.RGBA
+	zbuf []float64
+	w, h int
+}
+
+// aoFactor maps the 0..3 voxel corner occlusion level to a light multiplier.
+var aoFactor = [4]float64{0.56, 0.72, 0.87, 1.0}
+
 // Render draws scene from the camera into a transparent RGBA image with the
-// requested DIP size and device pixel scale. The caller composites the image
-// over its own background, then draws selection highlights using Projection.
+// requested DIP size and device pixel scale. Opaque geometry uses a depth
+// buffer; translucent faces are alpha blended back-to-front after it.
 func Render(scene *Scene, cam Camera, dipW, dipH int, pixelScale float64, opts RenderOptions) Frame {
 	if dipW <= 0 {
 		dipW = 1
@@ -52,152 +81,240 @@ func Render(scene *Scene, cam Camera, dipW, dipH int, pixelScale float64, opts R
 		return frame
 	}
 	frame.Truncated = scene.Truncated
-
 	if opts.DrawGrid && bounds.Valid && proj.Dir[1] > 0.04 {
 		drawFloorGrid(img, proj, bounds)
 	}
 
-	// Sort voxels far-to-near using their centers along the view direction.
-	type item struct {
-		idx   int
-		depth float64
+	target := rasterTarget{
+		img:  img,
+		zbuf: make([]float64, proj.Width*proj.Height),
+		w:    proj.Width,
+		h:    proj.Height,
 	}
-	items := make([]item, len(scene.Voxels))
-	cx, cy, cz := proj.Center[0], proj.Center[1], proj.Center[2]
-	for i, v := range scene.Voxels {
-		vx := float64(v.X) + 0.5 - cx
-		vy := float64(v.Y) + 0.5 - cy
-		vz := float64(v.Z) + 0.5 - cz
-		items[i] = item{
-			idx:   i,
-			depth: vx*proj.Dir[0] + vy*proj.Dir[1] + vz*proj.Dir[2],
-		}
+	for i := range target.zbuf {
+		target.zbuf[i] = math.Inf(-1)
 	}
-	sort.Slice(items, func(i, j int) bool {
-		if items[i].depth == items[j].depth {
-			return items[i].idx < items[j].idx
-		}
-		return items[i].depth < items[j].depth
-	})
 
-	// Precompute camera-facing face list.
 	var visible [6]int
 	visibleCount := 0
-	for i := range cubeFaces {
-		if cubeFaces[i].dir.dot(proj.Dir) > 1e-6 {
-			visible[visibleCount] = i
+	for fi := range cubeFaces {
+		if cubeFaces[fi].dir.dot(proj.Dir) > 1e-6 {
+			visible[visibleCount] = fi
 			visibleCount++
 		}
 	}
 
-	drawEdges := opts.DrawEdges && proj.Scale >= 3.0
-	for _, it := range items {
-		v := scene.Voxels[it.idx]
-		base := v.Color
-		if base.A == 0 {
+	boxPoint := func(b Box, c vec3) vec3 {
+		return vec3{
+			b.X0 + (b.X1-b.X0)*c[0],
+			b.Y0 + (b.Y1-b.Y0)*c[1],
+			b.Z0 + (b.Z1-b.Z0)*c[2],
+		}
+	}
+	makeQuad := func(worldX, worldY, worldZ float64, pts3 [4]vec3, tex *Texture, shade float64, ao [4]uint8) quad {
+		var q quad
+		q.tex = tex
+		q.shade = shade
+		q.ao = ao
+		q.translucent = tex.Translucent
+		for ci := range 4 {
+			px, py, depth := proj.Project(worldX+pts3[ci][0], worldY+pts3[ci][1], worldZ+pts3[ci][2])
+			q.pts[ci] = point{px, py}
+			q.depths[ci] = depth
+		}
+		return q
+	}
+	quadDepth := func(q quad) float64 {
+		return (q.depths[0] + q.depths[1] + q.depths[2] + q.depths[3]) * 0.25
+	}
+
+	var pending []pendingQuad
+	for _, v := range scene.Voxels {
+		if int(v.ShapeID) >= len(scene.Shapes) || int(v.TexSet) >= len(scene.TexSets) {
 			continue
 		}
-		bx, by, bz := float64(v.X), float64(v.Y), float64(v.Z)
-		for vi := range visibleCount {
-			fi := visible[vi]
-			f := &cubeFaces[fi]
-			if v.Faces&f.bit == 0 {
+		shape := &scene.Shapes[v.ShapeID]
+		texSet := scene.TexSets[v.TexSet]
+		frame.BlocksDrawn++
+		if shape.Cross {
+			tex := texSet[4]
+			if tex == nil {
 				continue
 			}
-			var pts [4]point
-			for ci := range 4 {
-				c := f.corners[ci]
-				px, py, _ := proj.Project(bx+c[0], by+c[1], bz+c[2])
-				pts[ci] = point{px, py}
-			}
-			col := RGBA{
-				R: uint8(math.Min(255, float64(base.R)*f.shade)),
-				G: uint8(math.Min(255, float64(base.G)*f.shade)),
-				B: uint8(math.Min(255, float64(base.B)*f.shade)),
-				A: base.A,
-			}
-			fillQuad(img, &pts, col)
-			if drawEdges && col.A >= 245 {
-				edge := RGBA{
-					R: uint8(float64(col.R) * 0.86),
-					G: uint8(float64(col.G) * 0.86),
-					B: uint8(float64(col.B) * 0.86),
-					A: 150,
+			var fullAO [4]uint8 = [4]uint8{3, 3, 3, 3}
+			for _, plane := range crossPlanes {
+				q := makeQuad(float64(v.X), float64(v.Y), float64(v.Z), plane, tex, 0.96, fullAO)
+				if q.translucent {
+					pending = append(pending, pendingQuad{q: q, depth: quadDepth(q)})
+				} else {
+					target.rasterOpaque(&q)
+					frame.FacesDrawn++
 				}
-				for e := range 4 {
-					a := pts[e]
-					b := pts[(e+1)%4]
-					if math.Abs(a.x-b.x)+math.Abs(a.y-b.y) > 2 {
-						strokeLine(img, a, b, edge)
+			}
+			continue
+		}
+		for bi := range shape.Boxes {
+			box := shape.Boxes[bi]
+			mask := shape.Masks[bi]
+			if mask == 0 {
+				continue
+			}
+			for vi := range visibleCount {
+				fi := visible[vi]
+				if mask&(1<<uint(fi)) == 0 {
+					continue
+				}
+				tex := texSet[fi]
+				if tex == nil {
+					continue
+				}
+				f := &cubeFaces[fi]
+				var pts3 [4]vec3
+				for ci := range 4 {
+					pts3[ci] = boxPoint(box, f.corners[ci])
+				}
+				var ao [4]uint8
+				for ci := range 4 {
+					if v.AO == ^uint64(0) {
+						ao[ci] = 3
+					} else {
+						ao[ci] = uint8((v.AO >> (uint(fi)*8 + uint(ci)*2)) & 3)
 					}
 				}
+				q := makeQuad(float64(v.X), float64(v.Y), float64(v.Z), pts3, tex, f.shade, ao)
+				if q.translucent {
+					pending = append(pending, pendingQuad{q: q, depth: quadDepth(q)})
+				} else {
+					target.rasterOpaque(&q)
+					frame.FacesDrawn++
+				}
 			}
-			frame.FacesDrawn++
 		}
-		frame.BlocksDrawn++
+	}
+
+	// Translucent faces blend back-to-front against the opaque depth buffer.
+	sort.SliceStable(pending, func(i, j int) bool {
+		return pending[i].depth < pending[j].depth
+	})
+	for pi := range pending {
+		target.rasterBlend(&pending[pi].q)
+		frame.FacesDrawn++
 	}
 	return frame
 }
 
-type point struct{ x, y float64 }
+// crossPlanes are the two diagonal quads of a cross sprite, ordered BL, BR,
+// TR, TL for texture mapping.
+var crossPlanes = [2][4]vec3{
+	{{0.10, 0, 0.10}, {0.90, 0, 0.90}, {0.90, 1, 0.90}, {0.10, 1, 0.10}},
+	{{0.90, 0, 0.10}, {0.10, 0, 0.90}, {0.10, 1, 0.90}, {0.90, 1, 0.10}},
+}
 
-func fillQuad(img *image.RGBA, pts *[4]point, c RGBA) {
-	minY, maxY := pts[0].y, pts[0].y
-	minX, maxX := pts[0].x, pts[0].x
-	for i := 1; i < 4; i++ {
-		minY = math.Min(minY, pts[i].y)
-		maxY = math.Max(maxY, pts[i].y)
-		minX = math.Min(minX, pts[i].x)
-		maxX = math.Max(maxX, pts[i].x)
+// rasterOpaque draws cutout/opaque pixels with depth testing and writes depth
+// for fully opaque pixels. Cutout holes (alpha 0) leave the buffer untouched.
+func (t *rasterTarget) rasterOpaque(q *quad) {
+	t.rasterQuad(q, false)
+}
+
+// rasterBlend draws translucent pixels with depth testing against opaque
+// geometry, blending front-to-back sorted layers without writing depth.
+func (t *rasterTarget) rasterBlend(q *quad) {
+	t.rasterQuad(q, true)
+}
+
+func (t *rasterTarget) rasterQuad(q *quad, blend bool) {
+	bl, tr, tl := q.pts[0], q.pts[2], q.pts[3]
+	// UV space: TL=(0,0), TR=(1,0), BL=(0,1).
+	eux, euy := tr.x-tl.x, tr.y-tl.y
+	evx, evy := bl.x-tl.x, bl.y-tl.y
+	det := eux*evy - euy*evx
+	if math.Abs(det) < 1e-9 {
+		return
 	}
-	w, h := img.Rect.Dx(), img.Rect.Dy()
+	invDet := 1 / det
+	minX, maxX := q.pts[0].x, q.pts[0].x
+	minY, maxY := q.pts[0].y, q.pts[0].y
+	for i := 1; i < 4; i++ {
+		minX, maxX = math.Min(minX, q.pts[i].x), math.Max(maxX, q.pts[i].x)
+		minY, maxY = math.Min(minY, q.pts[i].y), math.Max(maxY, q.pts[i].y)
+	}
+	w, h := t.img.Rect.Dx(), t.img.Rect.Dy()
 	if maxX < 0 || maxY < 0 || minX >= float64(w) || minY >= float64(h) {
 		return
 	}
-	yStart := int(math.Floor(minY))
-	if yStart < 0 {
-		yStart = 0
+	x0 := max(0, int(math.Floor(minX)))
+	x1 := min(w, int(math.Ceil(maxX)))
+	y0 := max(0, int(math.Floor(minY)))
+	y1 := min(h, int(math.Ceil(maxY)))
+	if x0 >= x1 || y0 >= y1 {
+		return
 	}
-	yEnd := int(math.Ceil(maxY))
-	if yEnd > h {
-		yEnd = h
-	}
-	var xs [4]float64
-	for y := yStart; y < yEnd; y++ {
+	uStep := evy * invDet
+	vStep := -euy * invDet
+	tex := q.tex
+
+	dTL, dTR, dBL := q.depths[3], q.depths[2], q.depths[0]
+	dU := dTR - dTL
+	dV := dBL - dTL
+	// AO levels in the same TL/TR/BL corner order.
+	aTL, aTR, aBL, aBR := float64(q.ao[3]), float64(q.ao[2]), float64(q.ao[0]), float64(q.ao[1])
+
+	for y := y0; y < y1; y++ {
 		yc := float64(y) + 0.5
-		n := 0
-		for e := 0; e < 4; e++ {
-			a := pts[e]
-			b := pts[(e+1)%4]
-			if (a.y <= yc && b.y > yc) || (b.y <= yc && a.y > yc) {
-				x := a.x + (yc-a.y)*(b.x-a.x)/(b.y-a.y)
-				if n < 4 {
-					xs[n] = x
-					n++
+		dx0 := float64(x0) + 0.5 - tl.x
+		dy := yc - tl.y
+		u := (dx0*evy - dy*evx) * invDet
+		v := (dy*eux - dx0*euy) * invDet
+		zrow := t.zbuf[y*w:]
+		row := t.img.Pix[y*t.img.Stride:]
+		for x := x0; x < x1; x++ {
+			if u >= -0.002 && u <= 1.002 && v >= -0.002 && v <= 1.002 {
+				uc := min(max(u, 0), 1)
+				vc := min(max(v, 0), 1)
+				tx := min(max(int(uc*16), 0), 15)
+				ty := min(max(int(vc*16), 0), 15)
+				c := tex.Pix[ty*16+tx]
+				if c.A != 0 {
+					depth := dTL + uc*dU + vc*dV
+					if blend {
+						if depth >= zrow[x] {
+							top := aTL + uc*(aTR-aTL)
+							bottom := aBL + uc*(aBR-aBL)
+							ai := int(math.Round(top + vc*(bottom-top)))
+							if ai < 0 {
+								ai = 0
+							} else if ai > 3 {
+								ai = 3
+							}
+							k := q.shade * aoFactor[ai]
+							blendAt(row, x, RGBA{
+								R: clampColor(float64(c.R) * k),
+								G: clampColor(float64(c.G) * k),
+								B: clampColor(float64(c.B) * k),
+								A: c.A,
+							})
+						}
+					} else if c.A >= 250 && depth >= zrow[x] {
+						top := aTL + uc*(aTR-aTL)
+						bottom := aBL + uc*(aBR-aBL)
+						ai := int(math.Round(top + vc*(bottom-top)))
+						if ai < 0 {
+							ai = 0
+						} else if ai > 3 {
+							ai = 3
+						}
+						k := q.shade * aoFactor[ai]
+						off := x * 4
+						row[off] = clampColor(float64(c.R) * k)
+						row[off+1] = clampColor(float64(c.G) * k)
+						row[off+2] = clampColor(float64(c.B) * k)
+						row[off+3] = 255
+						zrow[x] = depth
+					}
 				}
 			}
-		}
-		for i := 1; i < n; i++ {
-			for j := i; j > 0 && xs[j] < xs[j-1]; j-- {
-				xs[j], xs[j-1] = xs[j-1], xs[j]
-			}
-		}
-		for i := 0; i+1 < n; i += 2 {
-			x0 := int(math.Ceil(xs[i] - 0.5))
-			x1 := int(math.Floor(xs[i+1] - 0.5))
-			if x0 < 0 {
-				x0 = 0
-			}
-			if x1 >= w {
-				x1 = w - 1
-			}
-			if x0 > x1 {
-				continue
-			}
-			row := img.Pix[y*img.Stride:]
-			for x := x0; x <= x1; x++ {
-				blendAt(row, x, c)
-			}
+			u += uStep
+			v += vStep
 		}
 	}
 }
@@ -226,8 +343,7 @@ func blendPixel(img *image.RGBA, x, y int, c RGBA) {
 	if x < 0 || y < 0 || x >= img.Rect.Dx() || y >= img.Rect.Dy() {
 		return
 	}
-	row := img.Pix[y*img.Stride:]
-	blendAt(row, x, c)
+	blendAt(img.Pix[y*img.Stride:], x, c)
 }
 
 func strokeLine(img *image.RGBA, a, b point, c RGBA) {
@@ -280,7 +396,6 @@ func drawFloorGrid(img *image.RGBA, proj Projection, bounds model.Bounds) {
 	z0 := bounds.Min.Z - 1
 	z1 := bounds.Min.Z + size.Z + 1
 	gridCol := RGBA{R: 110, G: 130, B: 155, A: 62}
-	// Snap grid lines to the step lattice inside the extended bounds.
 	sx := (x0 / step) * step
 	sz := (z0 / step) * step
 	for x := sx; x <= x1; x += step {

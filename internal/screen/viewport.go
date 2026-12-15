@@ -76,8 +76,13 @@ func (s *State) viewportToolbar(c *ui.Context, tk *theme.Tokens) {
 			ui.Box(c).Width(4)
 		}
 		label := "全部图层"
-		if s.OnlyLayer {
-			label = fmt.Sprintf("切片 Y = %d", s.layerWorldY())
+		switch s.LayerMode {
+		case LayerSingle:
+			label = fmt.Sprintf("单层 Y = %d", s.layerWorldY())
+		case LayerBelow:
+			label = fmt.Sprintf("≤ Y = %d", s.layerWorldY())
+		case LayerAbove:
+			label = fmt.Sprintf("≥ Y = %d", s.layerWorldY())
 		}
 		ui.Row(c).Padding(4, 9).Radius(999).Background(subtleFill(tk)).Gap(5).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, lucide.Layers()).FontSize(12).TextColor(tk.TextSecondary)
@@ -155,8 +160,7 @@ func (s *State) viewportStatus(c *ui.Context, tk *theme.Tokens) {
 	ui.Row(c).Height(centerStatusH).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 		switch {
 		case s.Hover != nil:
-			col := render.StateColor(s.Hover.State)
-			colorSwatch(c, tk, col, 12)
+			textureSwatch(c, tk, s.Hover.State, 14)
 			text := fmt.Sprintf("(%d, %d, %d)  %s", s.Hover.World.X, s.Hover.World.Y, s.Hover.World.Z, shortState(s.Hover.State))
 			ui.Text(c, truncateRunes(text, 46)).FontSize(11.5).TextColor(tk.Text).SingleLine()
 		case s.hasGeometry():

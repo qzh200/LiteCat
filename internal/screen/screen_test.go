@@ -207,7 +207,7 @@ func TestPaletteToolPaintSelectAndUndoRedoUI(t *testing.T) {
 	if !st.App.Dirty || !st.App.CanUndo() {
 		t.Fatal("dirty/undo flags not set after paint")
 	}
-	if st.LastAction != "已替换为 gold_block" {
+	if st.LastAction != "已替换为 金块" {
 		t.Fatalf("LastAction = %q", st.LastAction)
 	}
 	if err := tt.Click("撤销"); err != nil {
@@ -302,14 +302,14 @@ func TestLayerToggleAndSliceRender(t *testing.T) {
 	if fullVoxels < 100 {
 		t.Fatalf("full scene voxels = %d", fullVoxels)
 	}
-	if err := tt.Click("仅显示当前层"); err != nil {
-		t.Fatalf("layer toggle click: %v", err)
+	if err := tt.Click("单层"); err != nil {
+		t.Fatalf("layer mode click: %v", err)
 	}
 	tt.Frame()
 	tt.Advance(50 * time.Millisecond)
 	tt.Frame()
-	if !st.OnlyLayer {
-		t.Fatal("only-layer switch did not toggle")
+	if st.LayerMode != LayerSingle {
+		t.Fatal("single-layer mode did not activate")
 	}
 	scene := st.scene
 	if scene == nil || len(scene.Voxels) == 0 {
@@ -339,6 +339,37 @@ func TestLayerToggleAndSliceRender(t *testing.T) {
 	}
 	if len(st.scene.Voxels) == 0 {
 		t.Fatal("layer 7 empty")
+	}
+	// Below/above modes keep each side of the slice and still hide the rest.
+	if err := tt.Click("以下"); err != nil {
+		t.Fatalf("below mode click: %v", err)
+	}
+	tt.Frame()
+	if st.LayerMode != LayerBelow {
+		t.Fatalf("layer mode = %v, want below", st.LayerMode)
+	}
+	if len(st.scene.Voxels) == 0 {
+		t.Fatal("below scene empty")
+	}
+	for _, v := range st.scene.Voxels {
+		if v.Y > 7 {
+			t.Fatalf("below voxel y=%d above slice y=7", v.Y)
+		}
+	}
+	if err := tt.Click("以上"); err != nil {
+		t.Fatalf("above mode click: %v", err)
+	}
+	tt.Frame()
+	if st.LayerMode != LayerAbove {
+		t.Fatalf("layer mode = %v, want above", st.LayerMode)
+	}
+	if len(st.scene.Voxels) == 0 {
+		t.Fatal("above scene empty")
+	}
+	for _, v := range st.scene.Voxels {
+		if v.Y < 7 {
+			t.Fatalf("above voxel y=%d below slice y=7", v.Y)
+		}
 	}
 }
 

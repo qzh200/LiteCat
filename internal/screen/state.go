@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
+	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"litecat/internal/editor"
 	"litecat/internal/model"
@@ -36,6 +37,16 @@ const (
 	dragPan
 )
 
+// LayerMode selects how the viewport slices the model vertically.
+type LayerMode int
+
+const (
+	LayerAll LayerMode = iota
+	LayerSingle
+	LayerBelow
+	LayerAbove
+)
+
 // State owns all UI state. It is deliberately plain data plus action methods
 // so tests can drive it without a real window.
 type State struct {
@@ -45,7 +56,7 @@ type State struct {
 
 	Camera    render.Camera
 	Layer     int // zero-based layer relative to document bounds Min.Y
-	OnlyLayer bool
+	LayerMode LayerMode
 	Query     string
 
 	ExportOpen   bool
@@ -112,7 +123,7 @@ func (s *State) hasGeometry() bool { return s.bounds().Valid }
 
 func (s *State) syncAfterLoad() {
 	s.Camera = render.DefaultCamera()
-	s.OnlyLayer = false
+	s.LayerMode = LayerAll
 	s.Query = ""
 	s.Hover = nil
 	s.dragActive = false
@@ -204,10 +215,9 @@ func (s *State) layerCount() int {
 	return b.Size().Y
 }
 
-// layerFilter is the current slice filter. It is disabled unless "only this
-// layer" is on.
+// layerFilter is the current vertical slice filter.
 func (s *State) layerFilter() render.LayerFilter {
-	if !s.OnlyLayer || !s.hasGeometry() {
+	if s.LayerMode == LayerAll || !s.hasGeometry() {
 		return render.LayerFilter{}
 	}
 	b := s.bounds()
@@ -217,7 +227,65 @@ func (s *State) layerFilter() render.LayerFilter {
 	}
 	layer := clampInt(s.Layer, 0, layers-1)
 	y := b.Min.Y + layer
-	return render.LayerFilter{Enabled: true, YMin: y, YMax: y}
+	switch s.LayerMode {
+	case LayerSingle:
+		return render.LayerFilter{Enabled: true, YMin: y, YMax: y}
+	case LayerBelow:
+		return render.LayerFilter{Enabled: true, YMin: b.Min.Y, YMax: y}
+	case LayerAbove:
+		return render.LayerFilter{Enabled: true, YMin: y, YMax: b.Max.Y}
+	}
+	return render.LayerFilter{}
+}
+
+func layerModeValue(mode LayerMode) string {
+	switch mode {
+	case LayerSingle:
+		return "single"
+	case LayerBelow:
+		return "below"
+	case LayerAbove:
+		return "above"
+	default:
+		return "all"
+	}
+}
+
+func layerModeFromValue(value string) LayerMode {
+	switch value {
+	case "single":
+		return LayerSingle
+	case "below":
+		return LayerBelow
+	case "above":
+		return LayerAbove
+	default:
+		return LayerAll
+	}
+}
+
+func layerHint(tk *theme.Tokens, mode LayerMode, noGeo bool) string {
+	if noGeo {
+		return "打开投影后可按层查看与拾取方块"
+	}
+	switch mode {
+	case LayerSingle:
+		return "仅显示并拾取当前 Y 层"
+	case LayerBelow:
+		return "显示当前层及下方所有方块"
+	case LayerAbove:
+		return "显示当前层及上方所有方块"
+	default:
+		return "显示全部图层；拖动滑块选择切片高度"
+	}
+}
+
+func (s *State) setLayerMode(mode LayerMode) {
+	if s.LayerMode == mode {
+		return
+	}
+	s.LayerMode = mode
+	s.invalidateScene()
 }
 
 func (s *State) layerWorldY() int {
@@ -411,7 +479,10 @@ func (s *State) ensureFrame(dipW, dipH int) {
 	b := s.bounds()
 	layers := b.Size().Y
 	if layers > 0 {
-		s.Layer = clampInt(s.Layer, 0, layers-1)
+		clamped := clampInt(s.Layer, 0, layers-1)
+		if clamped != s.Layer {
+			s.Layer = clamped
+		}
 	}
 	filter := s.layerFilter()
 	if s.scene == nil || s.sceneDoc != s.App.Doc || s.sceneFilter != filter {
@@ -472,7 +543,7 @@ func (s *State) applyClick(button int, x, y float32) {
 	if button == 1 {
 		if s.App.PickActiveAt(hit.Region, hit.Local.X, hit.Local.Y, hit.Local.Z) {
 			s.App.SelectAt(hit.Region, hit.Local.X, hit.Local.Y, hit.Local.Z)
-			s.LastAction = "已吸取 " + shortState(s.App.ActiveBlock)
+			s.LastAction = "已吸取 " + blockLabel(s.App.ActiveBlock)
 			s.needsFrame = true
 		}
 		return
@@ -483,12 +554,12 @@ func (s *State) applyClick(button int, x, y float32) {
 	switch s.App.Tool {
 	case editor.ToolSelect:
 		s.App.SelectAt(hit.Region, hit.Local.X, hit.Local.Y, hit.Local.Z)
-		s.LastAction = "已选中 " + shortState(hit.State)
+		s.LastAction = "已选中 " + blockLabel(hit.State)
 	case editor.ToolPaint:
 		if n := s.App.PaintAt(hit.Region, hit.Local.X, hit.Local.Y, hit.Local.Z); n > 0 {
 			s.App.SelectAt(hit.Region, hit.Local.X, hit.Local.Y, hit.Local.Z)
 			s.invalidateScene()
-			s.LastAction = "已替换为 " + shortState(s.App.ActiveBlock)
+			s.LastAction = "已替换为 " + blockLabel(s.App.ActiveBlock)
 		}
 	case editor.ToolPlace:
 		n, err := s.App.PlaceAt(hit.Region, hit.Local.X, hit.Local.Y, hit.Local.Z, hit.Face)
@@ -498,7 +569,7 @@ func (s *State) applyClick(button int, x, y float32) {
 			target := hit.Local.Add(hit.Face)
 			s.App.SelectAt(hit.Region, target.X, target.Y, target.Z)
 			s.invalidateScene()
-			s.LastAction = "已放置 " + shortState(s.App.ActiveBlock)
+			s.LastAction = "已放置 " + blockLabel(s.App.ActiveBlock)
 		}
 	case editor.ToolFill:
 		n, err := s.App.FillAt(hit.Region, hit.Local.X, hit.Local.Y, hit.Local.Z)
@@ -520,7 +591,7 @@ func (s *State) applyClick(button int, x, y float32) {
 	case editor.ToolEyedropper:
 		if s.App.PickActiveAt(hit.Region, hit.Local.X, hit.Local.Y, hit.Local.Z) {
 			s.App.SelectAt(hit.Region, hit.Local.X, hit.Local.Y, hit.Local.Z)
-			s.LastAction = "已吸取 " + shortState(s.App.ActiveBlock)
+			s.LastAction = "已吸取 " + blockLabel(s.App.ActiveBlock)
 			s.needsFrame = true
 		}
 	}

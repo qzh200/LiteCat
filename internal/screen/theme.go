@@ -11,9 +11,70 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"litecat/internal/assets"
+	"litecat/internal/mcnames"
 	"litecat/internal/model"
 	"litecat/internal/render"
 )
+
+var blockIconCache = map[*render.Texture]*ui.Bitmap{}
+
+func blockBitmap(tex *render.Texture) *ui.Bitmap {
+	if bm, ok := blockIconCache[tex]; ok {
+		return bm
+	}
+	bm := ui.NewBitmap(tex.Image())
+	blockIconCache[tex] = bm
+	return bm
+}
+
+// textureSwatch shows the block's procedural texture as an icon.
+func textureSwatch(c *ui.Context, tk *theme.Tokens, st model.BlockState, size float32) ui.Element {
+	if st.IsAir() {
+		return ui.Box(c).Size(size, size).Radius(4).Background(tk.FillTertiary).Shrink(0)
+	}
+	bm := blockBitmap(render.TextureForIcon(st))
+	box := ui.Box(c).Size(size, size).Shrink(0).Radius(4).Clip()
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		p.Image(bm, r, ui.FillBox)
+		p.Stroke(r, tk.BorderSecondary, 4, 1)
+	})
+	return box
+}
+
+// blockLabel is the concise Chinese display name.
+func blockLabel(st model.BlockState) string {
+	if st.IsAir() || st.Name == "" {
+		return "空气"
+	}
+	return mcnames.BlockName(st)
+}
+
+func statBar(c *ui.Context, tk *theme.Tokens, label, value string, ratio float64) ui.Element {
+	if ratio < 0 {
+		ratio = 0
+	}
+	if ratio > 1 {
+		ratio = 1
+	}
+	col := brandColor(tk)
+	return ui.Column(c).Gap(3).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+			ui.Text(c, label).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+			ui.Spacer(c).Grow(1)
+			ui.Text(c, value).FontSize(11.5).FontWeight(600).TextColor(tk.Text).SingleLine()
+		})
+		ui.Box(c).Height(4).Radius(2).Background(subtleFill(tk)).Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(r, subtleFill(tk), 2)
+			if ratio > 0 {
+				w := r.W * float32(ratio)
+				if w < 2 {
+					w = 2
+				}
+				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: w, H: r.H}, col, 2)
+			}
+		})
+	})
+}
 
 // Visual language: Lobe tokens for controls/text, a slightly cleaner custom
 // surface palette for app/card backgrounds and a blue-violet brand accent for

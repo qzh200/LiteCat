@@ -67,11 +67,12 @@ func TestBuildSceneCullsInteriorAndTransparencies(t *testing.T) {
 	if len(scene.Voxels) != 26 {
 		t.Fatalf("3x3x3 surface voxels = %d, want 26", len(scene.Voxels))
 	}
+	facesOf := func(sc *Scene, v Voxel) uint8 { return sc.Shapes[v.ShapeID].Masks[0] }
 	for _, v := range scene.Voxels {
 		if v.X == 0 && v.Y == 0 && v.Z == 0 {
 			want := faceNegX | faceNegY | faceNegZ
-			if v.Faces != want {
-				t.Fatalf("corner faces = %06b, want %06b", v.Faces, want)
+			if got := facesOf(scene, v); got != want {
+				t.Fatalf("corner faces = %06b, want %06b", got, want)
 			}
 		}
 	}
@@ -84,8 +85,8 @@ func TestBuildSceneCullsInteriorAndTransparencies(t *testing.T) {
 	for _, v := range layer.Voxels {
 		if v.X == 1 && v.Y == 1 && v.Z == 1 {
 			foundCenter = true
-			if v.Faces != facePosY|faceNegY {
-				t.Fatalf("layer center faces = %06b", v.Faces)
+			if got := facesOf(layer, v); got != facePosY|faceNegY {
+				t.Fatalf("layer center faces = %06b", got)
 			}
 		}
 	}
@@ -99,9 +100,120 @@ func TestBuildSceneCullsInteriorAndTransparencies(t *testing.T) {
 		t.Fatalf("glass voxels = %d", len(glassScene.Voxels))
 	}
 	for _, v := range glassScene.Voxels {
-		if v.Faces != 0b111111 {
-			t.Fatalf("glass faces = %06b, want all six", v.Faces)
+		if got := facesOf(glassScene, v); got != 0b111111 {
+			t.Fatalf("glass faces = %06b, want all six", got)
 		}
+	}
+}
+
+func TestShapesAndTextures(t *testing.T) {
+	// Textures are deterministic, cached, varied and face-aware.
+	stone := model.BlockState{Name: "minecraft:stone"}
+	a := TextureForFace(stone, 2)
+	b := TextureForFace(stone, 2)
+	if a != b {
+		t.Fatal("texture cache did not return the same pointer")
+	}
+	uniform := true
+	for i := 1; i < len(a.Pix); i++ {
+		if a.Pix[i] != a.Pix[0] {
+			uniform = false
+			break
+		}
+	}
+	if uniform {
+		t.Fatal("stone texture is flat")
+	}
+	grass := model.BlockState{Name: "minecraft:grass_block"}
+	if TextureForFace(grass, 2) == TextureForFace(grass, 4) {
+		t.Fatal("grass top and side share a texture")
+	}
+	glass := TextureForFace(model.BlockState{Name: "minecraft:glass"}, 2)
+	seeThrough := false
+	for _, c := range glass.Pix {
+		if c.A < 200 {
+			seeThrough = true
+			break
+		}
+	}
+	if !seeThrough {
+		t.Fatal("glass texture is fully opaque")
+	}
+
+	// Shape boxes for common non-full blocks.
+	slab, _ := shapeForState(model.BlockState{Name: "minecraft:smooth_stone_slab", Props: map[string]string{"type": "bottom"}})
+	if len(slab) != 1 || slab[0].Y0 != 0 || slab[0].Y1 != 0.5 {
+		t.Fatalf("bottom slab boxes = %+v", slab)
+	}
+	topSlab, _ := shapeForState(model.BlockState{Name: "minecraft:smooth_stone_slab", Props: map[string]string{"type": "top"}})
+	if len(topSlab) != 1 || topSlab[0].Y0 != 0.5 || topSlab[0].Y1 != 1 {
+		t.Fatalf("top slab boxes = %+v", topSlab)
+	}
+	stairs, _ := shapeForState(model.BlockState{Name: "minecraft:oak_stairs", Props: map[string]string{"facing": "east", "half": "bottom"}})
+	if len(stairs) != 2 || stairs[1].X0 != 0.5 {
+		t.Fatalf("stairs boxes = %+v", stairs)
+	}
+	carpet, _ := shapeForState(model.BlockState{Name: "minecraft:red_carpet"})
+	if len(carpet) != 1 || carpet[0].Y1 != 1.0/16.0 {
+		t.Fatalf("carpet boxes = %+v", carpet)
+	}
+	snow, _ := shapeForState(model.BlockState{Name: "minecraft:snow", Props: map[string]string{"layers": "4"}})
+	if len(snow) != 1 || snow[0].Y1 != 0.5 {
+		t.Fatalf("snow boxes = %+v", snow)
+	}
+
+	// A full block next to a slab must not cull its face (slab is not full).
+	doc := model.NewDocument(model.FormatLitematic)
+	r := model.EmptyRegion("r", model.Vec3{}, model.Vec3{X: 1, Y: 2, Z: 1})
+	r.SetLocal(0, 0, 0, r.Intern(model.BlockState{Name: "minecraft:smooth_stone_slab", Props: map[string]string{"type": "top"}}))
+	r.SetLocal(0, 1, 0, r.Intern(stone))
+	doc.AddRegion(r)
+	sc := BuildScene(doc, LayerFilter{})
+	facesOf := func(sc *Scene, v Voxel) uint8 { return sc.Shapes[v.ShapeID].Masks[0] }
+	if len(sc.Voxels) != 2 {
+		t.Fatalf("slab scene voxels = %d", len(sc.Voxels))
+	}
+	for _, v := range sc.Voxels {
+		if v.Y == 1 {
+			if got := facesOf(sc, v) & faceNegY; got == 0 {
+				t.Fatalf("full block bottom face culled by top slab: %06b", facesOf(sc, v))
+			}
+		}
+	}
+}
+
+func TestAmbientOcclusionCorners(t *testing.T) {
+	doc := model.NewDocument(model.FormatLitematic)
+	r := model.EmptyRegion("r", model.Vec3{}, model.Vec3{X: 3, Y: 2, Z: 2})
+	stone := r.Intern(model.BlockState{Name: "minecraft:stone"})
+	r.SetLocal(1, 0, 0, stone)
+	r.SetLocal(2, 1, 0, stone) // diagonal occluder above the right edge
+	doc.AddRegion(r)
+	sc := BuildScene(doc, LayerFilter{})
+	var floor *Voxel
+	for i := range sc.Voxels {
+		if sc.Voxels[i].X == 1 && sc.Voxels[i].Y == 0 && sc.Voxels[i].Z == 0 {
+			floor = &sc.Voxels[i]
+		}
+	}
+	if floor == nil {
+		t.Fatal("floor voxel missing")
+	}
+	// Top face (+Y) corner touching the occluder should be darker than the
+	// opposite corner.
+	cornerAO := func(fi, ci int) uint8 {
+		return uint8((floor.AO >> (uint(fi)*8 + uint(ci)*2)) & 3)
+	}
+	darkest, brightest := uint8(3), uint8(0)
+	for ci := range 4 {
+		a := cornerAO(2, ci)
+		darkest = min(darkest, a)
+		if a > brightest {
+			brightest = a
+		}
+	}
+	if darkest >= 3 || brightest != 3 {
+		t.Fatalf("AO corners not varied: darkest=%d brightest=%d", darkest, brightest)
 	}
 }
 

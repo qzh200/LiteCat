@@ -72,7 +72,7 @@ var woodOrder = []string{
 }
 
 var leafColors = map[string][3]uint8{
-	"oak":              rgb(0x4C8C2E),
+	"oak":              rgb(0x58A038),
 	"spruce":           rgb(0x3B6E4A),
 	"birch":            rgb(0x7BA34A),
 	"jungle":           rgb(0x3E7A24),
@@ -101,7 +101,7 @@ func buildExactColors() map[string][3]uint8 {
 			m[n] = c
 		}
 	}
-	add(0x3A6FD8, "water", "bubble_column")
+	add(0x4A84E0, "water", "bubble_column")
 	add(0xE06A1E, "lava")
 	add(0x8F8F8F, "stone")
 	add(0x9A6B5D, "granite")
@@ -112,7 +112,7 @@ func buildExactColors() map[string][3]uint8 {
 	add(0x9A9A9A, "polished_andesite")
 	add(0x4A4A4E, "deepslate", "cobbled_deepslate")
 	add(0x606066, "polished_deepslate", "deepslate_bricks", "deepslate_tiles")
-	add(0x7F7F7F, "cobblestone", "infested_cobblestone")
+	add(0x979797, "cobblestone", "infested_cobblestone")
 	add(0x6E7F63, "mossy_cobblestone")
 	add(0x7A7A7A, "stone_bricks", "infested_stone_bricks", "cobblestone_wall", "stone_brick_wall")
 	add(0x6F7F64, "mossy_stone_bricks", "infested_mossy_stone_bricks", "mossy_stone_brick_wall")
@@ -136,7 +136,7 @@ func buildExactColors() map[string][3]uint8 {
 	add(0xD5C995, "chiseled_sandstone")
 	add(0xB8673F, "red_sandstone", "red_sandstone_slab")
 	add(0xD8CC9A, "sandstone_slab")
-	add(0x5D9C3A, "grass_block", "grass", "tall_grass", "fern", "large_fern")
+	add(0x65A73C, "grass_block", "grass", "tall_grass", "fern", "large_fern")
 	add(0x866043, "dirt", "coarse_dirt")
 	add(0x77553A, "coarse_dirt_rooted")
 	add(0x6A4C2F, "podzol")
@@ -156,7 +156,7 @@ func buildExactColors() map[string][3]uint8 {
 	add(0x5A5A60, "polished_basalt")
 	add(0xD4B25E, "glowstone", "shroomlight")
 	add(0xBBDAD5, "sea_lantern")
-	add(0x8E3B1F, "magma")
+	add(0x8E3B1F, "magma", "magma_block")
 	add(0x9CC6EC, "ice")
 	add(0x96B9DE, "packed_ice")
 	add(0x7BA6DD, "blue_ice")
@@ -215,9 +215,18 @@ func buildExactColors() map[string][3]uint8 {
 	add(0x8B8B8B, "rail", "detector_rail", "activator_rail")
 	add(0xC28A3A, "powered_rail")
 	add(0x9A8A6A, "piston", "sticky_piston", "piston_head", "moving_piston")
+	add(0x9A9A98, "repeater", "comparator", "tripwire", "tripwire_hook")
+	add(0x8A8A8A, "lever")
+	add(0x8B6A43, "dead_bush", "leaf_litter")
+	add(0x4A3450, "wither_rose")
+	add(0xF2A83A, "fire")
+	add(0x4A8AD8, "soul_fire")
+	add(0x9A6B48, "cocoa")
+	add(0xC2A65A, "scaffolding")
+	add(0x5A5A5A, "observer")
 	add(0x6B4A3A, "note_block", "jukebox")
 	add(0x2F2F5A, "enchanting_table", "crying_obsidian")
-	add(0x7A7A7A, "smooth_stone_slab")
+	add(0xA0A0A0, "smooth_stone_slab")
 	add(0xDCDCD7, "calcite")
 	add(0x6E6E62, "tuff")
 	add(0x69695E, "tuff_bricks")
@@ -363,7 +372,7 @@ func specialAlpha(base string) (uint8, bool) {
 	case strings.Contains(base, "water"):
 		return 165, true
 	case base == "lava":
-		return 235, true
+		return 255, true
 	case base == "ice" || base == "packed_ice" || base == "blue_ice" || base == "frosted_ice":
 		return 175, true
 	case strings.Contains(base, "glass"):

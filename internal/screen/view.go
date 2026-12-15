@@ -18,7 +18,6 @@ import (
 
 	"litecat/internal/editor"
 	"litecat/internal/model"
-	"litecat/internal/render"
 )
 
 type formatInfo struct {
@@ -295,23 +294,24 @@ func (s *State) fileCard(c *ui.Context, tk *theme.Tokens) {
 func (s *State) layerCard(c *ui.Context, tk *theme.Tokens) {
 	card(c, tk, "图层切片", lucide.Layers(), func() {
 		hasGeo := s.hasGeometry()
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			toggleLabel := ui.Box(c).OnClick(func() {
-				if hasGeo {
-					s.OnlyLayer = !s.OnlyLayer
-					s.Hover = nil
-					s.needsFrame = true
-				}
-			})
-			if hasGeo {
-				toggleLabel.Cursor(ui.CursorPointer)
+		ui.Row(c).AlignItems(ui.Center).Children(func() {
+			selected := []string{layerModeValue(s.LayerMode)}
+			item := func(value, label string) choice.ToggleItem {
+				return choice.ToggleItem{Value: value, Label: label, Disabled: !hasGeo}
 			}
-			toggleLabel.Children(func() {
-				ui.Text(c, "仅显示当前层").FontSize(12.5).TextColor(tk.Text).SingleLine()
+			choice.ToggleGroup(c, &selected, choice.ToggleGroupProps{
+				Items:   []choice.ToggleItem{item("all", "全部"), item("single", "单层"), item("below", "以下"), item("above", "以上")},
+				Variant: choice.ToggleSegmented,
+				Size:    theme.Small,
 			})
-			ui.Spacer(c).Grow(1)
-			choice.Switch(c, &s.OnlyLayer, choice.SwitchProps{Size: theme.Small}).Disabled(!hasGeo)
+			if hasGeo && len(selected) == 1 {
+				mode := layerModeFromValue(selected[0])
+				if mode != s.LayerMode {
+					s.setLayerMode(mode)
+				}
+			}
 		})
+		ui.Text(c, layerHint(tk, s.LayerMode, !hasGeo)).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
 
 		val := float64(s.Layer)
 		maxLayer := 0.0
@@ -327,6 +327,7 @@ func (s *State) layerCard(c *ui.Context, tk *theme.Tokens) {
 			newLayer := clampInt(int(math.Round(val)), 0, max(s.layerCount()-1, 0))
 			if newLayer != s.Layer {
 				s.Layer = newLayer
+				s.invalidateScene()
 				s.needsFrame = true
 			}
 		}
@@ -337,8 +338,8 @@ func (s *State) layerCard(c *ui.Context, tk *theme.Tokens) {
 				ui.Text(c, fmt.Sprintf("第 %d / %d 层", clampInt(s.Layer, 0, max(s.layerCount()-1, 0))+1, s.layerCount())).
 					FontSize(11).TextColor(tk.TextSecondary).SingleLine()
 				ui.Spacer(c).Grow(1)
-				if !s.OnlyLayer {
-					ui.Text(c, "当前显示全部图层").FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
+				if s.scene != nil {
+					ui.Text(c, fmt.Sprintf("%d 个方块", len(s.scene.Voxels))).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
 				}
 			})
 		} else {
@@ -398,14 +399,13 @@ func (s *State) paletteCard(c *ui.Context, tk *theme.Tokens) {
 					btn := ui.ButtonBase(c).Label(shortState(st)).Key(fmt.Sprintf("palette-%d-%s", i, st.String())).
 						Row().AlignSelf(ui.Stretch).Gap(8).Padding(5, 7).Radius(8).
 						AlignItems(ui.Center).Cursor(ui.CursorPointer)
-					col := render.StateColor(st)
 					if selected {
 						btn.Background(brandSoft(tk)).Border(1, brandColor(tk).Alpha(0.55))
 					} else if btn.Hovered() {
 						btn.Background(subtleFill(tk))
 					}
 					btn.Children(func() {
-						colorSwatch(c, tk, col, 16)
+						textureSwatch(c, tk, st, 18)
 						ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(0).Children(func() {
 							ui.Text(c, truncateRunes(shortBlockPath(st.Name), 22)).FontSize(12.5).
 								FontWeight(550).TextColor(tk.Text).SingleLine()
@@ -502,7 +502,7 @@ func (s *State) toolCard(c *ui.Context, tk *theme.Tokens) {
 		dividerLine(c, tk)
 		active := s.App.ActiveBlock
 		brush := ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
-			colorSwatch(c, tk, render.StateColor(active), 26)
+			textureSwatch(c, tk, active, 26)
 			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(1).Children(func() {
 				ui.Text(c, "当前画笔").FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
 				ui.Text(c, truncateRunes(shortState(active), 34)).FontSize(12.5).FontWeight(600).
@@ -523,7 +523,7 @@ func (s *State) selectionCard(c *ui.Context, tk *theme.Tokens) {
 		}
 		st := sel.State
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			colorSwatch(c, tk, render.StateColor(st), 28)
+			textureSwatch(c, tk, st, 28)
 			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(1).Children(func() {
 				ui.Text(c, truncateRunes(shortBlockPath(st.Name), 28)).FontSize(14).FontWeight(600).
 					TextColor(tk.Text).SingleLine()

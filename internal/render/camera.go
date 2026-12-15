@@ -131,7 +131,7 @@ func BuildProjection(bounds model.Bounds, cam Camera, dipW, dipH int, pixelScale
 			}
 		}
 	}
-	margin := 30 * pixelScale
+	margin := 42 * pixelScale
 	extentX := math.Max(maxR-minR, 1)
 	extentY := math.Max(maxU-minU, 1)
 	fit := math.Min((wPx-2*margin)/extentX, (hPx-2*margin)/extentY)
