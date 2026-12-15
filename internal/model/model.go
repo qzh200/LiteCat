@@ -52,6 +52,20 @@ type BlockState struct {
 }
 
 // AirState is the canonical air state.
+// SortedKeys returns the keys of a property map in canonical order.
+func SortedKeys(props map[string]string) []string {
+	if len(props) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(props))
+	for k := range props {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// AirState is the canonical air state.
 func AirState() BlockState { return BlockState{Name: "minecraft:air"} }
 
 var airNames = map[string]bool{
@@ -483,6 +497,7 @@ type Document struct {
 	Description      string
 	Software         string
 	DataVersion      int32
+	FormatVersion    int32
 	LitematicVersion int32
 	SubVersion       int32
 	Regions          []*Region
