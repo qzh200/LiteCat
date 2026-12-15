@@ -35,8 +35,18 @@ func canvasSize(windowW, windowH int) (int, int) {
 
 func (s *State) buildViewport(c *ui.Context, tk *theme.Tokens, windowW, windowH int) ui.Element {
 	canvasW, canvasH := canvasSize(windowW, windowH)
+	moving := false
+	if s.Camera.Spectator {
+		moving = s.spectatorTick(c)
+	}
 	if s.hasGeometry() && canvasW >= 8 && canvasH >= 8 {
 		s.ensureFrame(canvasW, canvasH)
+	}
+	if s.Camera.Spectator && s.frameValid && canvasW >= 8 && canvasH >= 8 {
+		s.updateHover(float32(canvasW)/2, float32(canvasH)/2)
+	}
+	if moving {
+		c.AnimationFrame()
 	}
 
 	cardCol := ui.Column(c).Grow(1).Basis(0).MinWidth(0).Radius(13).
@@ -63,11 +73,25 @@ func (s *State) viewportToolbar(c *ui.Context, tk *theme.Tokens) {
 		if action.ActionIcon(c, lucide.ScanEye(), action.ActionIconProps{Size: theme.Small, Title: "俯视图"}).Clicked() {
 			s.topView()
 		}
+		specTitle := "旁观模式"
+		if s.Camera.Spectator {
+			specTitle = "退出旁观模式"
+		}
+		specBtn := action.ActionIcon(c, lucide.Glasses(), action.ActionIconProps{
+			Size: theme.Small, Title: specTitle, Active: s.Camera.Spectator,
+		}).Disabled(!s.hasGeometry())
+		if specBtn.Clicked() {
+			s.toggleSpectator()
+		}
 		ui.Box(c).Width(4)
-		if action.ActionIcon(c, lucide.ZoomIn(), action.ActionIconProps{Size: theme.Small, Title: "放大"}).Clicked() {
+		zoomInTitle, zoomOutTitle := "放大", "缩小"
+		if s.Camera.Spectator {
+			zoomInTitle, zoomOutTitle = "加速", "减速"
+		}
+		if action.ActionIcon(c, lucide.ZoomIn(), action.ActionIconProps{Size: theme.Small, Title: zoomInTitle}).Clicked() {
 			s.zoomBy(1.25)
 		}
-		if action.ActionIcon(c, lucide.ZoomOut(), action.ActionIconProps{Size: theme.Small, Title: "缩小"}).Clicked() {
+		if action.ActionIcon(c, lucide.ZoomOut(), action.ActionIconProps{Size: theme.Small, Title: zoomOutTitle}).Clicked() {
 			s.zoomBy(0.8)
 		}
 		ui.Spacer(c).Grow(1)
@@ -95,6 +119,8 @@ func (s *State) viewportCanvas(c *ui.Context, tk *theme.Tokens, canvasW, canvasH
 	cursor := ui.CursorDefault
 	if s.hasGeometry() {
 		switch {
+		case s.Camera.Spectator:
+			cursor = ui.CursorNone
 		case s.dragActive && (s.dragMode == dragOrbit || s.dragMode == dragPan):
 			cursor = ui.CursorGrabbing
 		case s.App.Tool == editor.ToolSelect:
@@ -105,6 +131,20 @@ func (s *State) viewportCanvas(c *ui.Context, tk *theme.Tokens, canvasW, canvasH
 	}
 	canvas := ui.Column(c).Grow(1).Basis(0).MinHeight(120).Clip().AlignItems(ui.Center).Justify(ui.Center).
 		Cursor(cursor)
+	if s.Camera.Spectator {
+		// Keep keyboard focus off toolbar buttons so Space flies up instead
+		// of activating the button that entered the mode.
+		canvas = canvas.Focusable()
+		if s.spectatorFocusPending {
+			canvas = canvas.Focus()
+			s.spectatorFocusPending = false
+		}
+		// Re-entering the viewport starts mouse-look from a fresh anchor
+		// instead of applying the jump from the pointer's old position.
+		if !s.dragActive && !canvas.Hovered() {
+			s.pointerSeen = false
+		}
+	}
 	canvas.Draw(func(p *ui.Painter, r ui.Rect) {
 		s.paintViewport(c, tk, p, r)
 	})
@@ -124,10 +164,16 @@ func (s *State) viewportCanvas(c *ui.Context, tk *theme.Tokens, canvasW, canvasH
 			return
 		}
 		// Subtle interaction hint in the top-left corner.
+		hint := "拖动旋转 · 滚轮缩放 · 右键吸取 · Shift 平移"
+		hintIcon := lucide.MousePointer2
+		if s.Camera.Spectator {
+			hint = "旁观 · WASD 移动 · 空格/Shift 升降 · 移动鼠标转向 · 点击编辑 · V 退出"
+			hintIcon = lucide.Glasses
+		}
 		ui.Row(c).Absolute().Top(10).Left(12).IgnoreInput(true).Padding(4, 9).Radius(999).
 			Background(subtleFill(tk)).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, lucide.MousePointer2()).FontSize(12).TextColor(tk.TextTertiary)
-			ui.Text(c, "拖动旋转 · 滚轮缩放 · 右键吸取 · Shift 平移").FontSize(10.5).
+			ui.Icon(c, hintIcon()).FontSize(12).TextColor(tk.TextTertiary)
+			ui.Text(c, hint).FontSize(10.5).
 				TextColor(tk.TextTertiary).SingleLine()
 		})
 	})
@@ -178,12 +224,21 @@ func (s *State) viewportStatus(c *ui.Context, tk *theme.Tokens) {
 		}
 		ui.Spacer(c).Grow(1)
 		if s.hasGeometry() {
-			zoom := int(math.Round(s.Camera.Zoom * 100))
-			ui.Text(c, fmt.Sprintf("缩放 %d%%", zoom)).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
-			ui.Box(c).Size(3, 3).Radius(2).Background(tk.TextQuaternary)
-			if s.scene != nil {
-				ui.Text(c, fmt.Sprintf("%s 个可见方块", formatCount(int64(len(s.scene.Voxels))))).
+			if s.Camera.Spectator {
+				ex, ey, ez := s.Camera.EyePosition()
+				ui.Text(c, fmt.Sprintf("速度 %.0f 格/秒", s.spectatorSpeedValue())).
 					FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+				ui.Box(c).Size(3, 3).Radius(2).Background(tk.TextQuaternary)
+				ui.Text(c, fmt.Sprintf("(%.1f, %.1f, %.1f)", ex, ey, ez)).
+					FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+			} else {
+				zoom := int(math.Round(s.Camera.Zoom * 100))
+				ui.Text(c, fmt.Sprintf("缩放 %d%%", zoom)).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+				ui.Box(c).Size(3, 3).Radius(2).Background(tk.TextQuaternary)
+				if s.scene != nil {
+					ui.Text(c, fmt.Sprintf("%s 个可见方块", formatCount(int64(len(s.scene.Voxels))))).
+						FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+				}
 			}
 		}
 	})
@@ -273,6 +328,20 @@ func (s *State) paintViewport(c *ui.Context, tk *theme.Tokens, p *ui.Painter, r 
 
 	// Axis gizmo in the bottom-left.
 	s.paintAxisGizmo(p, r, proj, tk)
+
+	if s.Camera.Spectator {
+		paintCrosshair(p, r)
+	}
+}
+
+func paintCrosshair(p *ui.Painter, r ui.Rect) {
+	cx, cy := r.X+r.W/2, r.Y+r.H/2
+	dark := ui.RGBA(0, 0, 0, 0.55)
+	light := ui.RGBA(255, 255, 255, 0.95)
+	p.Fill(ui.Rect{X: cx - 8, Y: cy - 1.5, W: 16, H: 3}, dark, 1.5)
+	p.Fill(ui.Rect{X: cx - 1.5, Y: cy - 8, W: 3, H: 16}, dark, 1.5)
+	p.Fill(ui.Rect{X: cx - 7, Y: cy - 0.75, W: 14, H: 1.5}, light, 0.75)
+	p.Fill(ui.Rect{X: cx - 0.75, Y: cy - 7, W: 1.5, H: 14}, light, 0.75)
 }
 
 func (s *State) paintAxisGizmo(p *ui.Painter, r ui.Rect, proj render.Projection, tk *theme.Tokens) {
@@ -316,12 +385,32 @@ func (s *State) handleViewportInput(ev ui.InputEvent, w, h float32) bool {
 		s.pressX, s.pressY = ev.X, ev.Y
 		s.lastX, s.lastY = ev.X, ev.Y
 		s.pressMoved = false
-		if ev.Button == 2 { // middle button pans immediately
+		if s.Camera.Spectator {
+			s.pointerX, s.pointerY = ev.X, ev.Y
+			s.pointerSeen = true
+		}
+		if ev.Button == 2 && !s.Camera.Spectator { // middle button pans immediately
 			s.dragMode = dragPan
 		}
 		s.needsFrame = true
 		return true
 	case ui.InputPointerMove:
+		if s.Camera.Spectator {
+			var dx, dy float32
+			if s.pointerSeen {
+				dx, dy = ev.X-s.pointerX, ev.Y-s.pointerY
+			}
+			s.pointerX, s.pointerY = ev.X, ev.Y
+			s.pointerSeen = true
+			if s.dragActive && !s.pressMoved &&
+				absF32(ev.X-s.pressX)+absF32(ev.Y-s.pressY) > 5 {
+				s.pressMoved = true
+			}
+			if dx != 0 || dy != 0 {
+				s.spectatorLook(float64(dx), float64(dy))
+			}
+			return s.hasGeometry()
+		}
 		if s.dragActive {
 			dx := ev.X - s.lastX
 			dy := ev.Y - s.lastY
@@ -373,19 +462,43 @@ func (s *State) handleViewportInput(ev ui.InputEvent, w, h float32) bool {
 		s.needsFrame = true
 		if !ev.Canceled && !moved {
 			// The projection may have been refreshed between press and release;
-			// use the latest frame for the pick.
-			s.applyClick(button, px, py)
+			// use the latest frame for the pick. Spectator edits at the
+			// crosshair in the viewport center.
+			if s.Camera.Spectator {
+				s.applyClick(button, w/2, h/2)
+			} else {
+				s.applyClick(button, px, py)
+			}
 		}
 		return true
 	case ui.InputScroll:
 		if !s.hasGeometry() || (ev.DX == 0 && ev.DY == 0) {
 			return s.hasGeometry()
 		}
+		if s.dragActive {
+			// A stray wheel/touchpad event during a drag must not change zoom.
+			return true
+		}
+		if s.Camera.Spectator {
+			if ev.DY != 0 {
+				s.adjustSpectatorSpeed(adjustSpectatorSpeedWheel(ev.DY))
+			}
+			return true
+		}
+		if ev.Precise && ev.Mods&ui.Ctrl == 0 {
+			// Two-finger touchpad scrolling pans the view instead of
+			// jumping the zoom; pinch and Ctrl+scroll still zoom.
+			s.panContent(-float64(ev.DX), -float64(ev.DY))
+			return true
+		}
 		s.zoomAt(math.Exp(-float64(ev.DY)*0.0015), ev.X, ev.Y, w, h)
 		return true
 	case ui.InputZoom:
 		if !s.hasGeometry() || ev.Scale <= 0 {
 			return s.hasGeometry()
+		}
+		if s.dragActive || s.Camera.Spectator {
+			return true
 		}
 		s.zoomAt(float64(ev.Scale), ev.X, ev.Y, w, h)
 		return true

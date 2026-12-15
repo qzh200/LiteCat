@@ -93,6 +93,9 @@ func (s *State) handleShortcuts(c *ui.Context) {
 	if !s.hasDoc() {
 		return
 	}
+	if c.Shortcut(0, ui.KeyV) && !c.ShortcutRepeated() {
+		s.toggleSpectator()
+	}
 	if c.Shortcut(ui.Cmd, ui.KeyZ) {
 		s.undo()
 	}

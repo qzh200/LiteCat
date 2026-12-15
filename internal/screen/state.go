@@ -5,6 +5,7 @@ import (
 	"math"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
@@ -58,6 +59,14 @@ type State struct {
 	Layer     int // zero-based layer relative to document bounds Min.Y
 	LayerMode LayerMode
 	Query     string
+
+	// Spectator mode state (noclip free flight in perspective).
+	orbitCamera           render.Camera // orbit camera restored when leaving
+	spectatorSpeed        float64       // blocks per second
+	lastSpectator         time.Time
+	spectatorFocusPending bool
+	pointerX, pointerY    float32
+	pointerSeen           bool
 
 	ExportOpen   bool
 	ExportFormat model.Format
@@ -121,6 +130,10 @@ func (s *State) hasGeometry() bool { return s.bounds().Valid }
 
 func (s *State) syncAfterLoad() {
 	s.Camera = render.DefaultCamera()
+	s.orbitCamera = render.DefaultCamera()
+	s.spectatorSpeed = 0
+	s.lastSpectator = time.Time{}
+	s.spectatorFocusPending = false
 	s.LayerMode = LayerAll
 	s.Query = ""
 	s.Hover = nil
@@ -416,7 +429,13 @@ func (s *State) redo() {
 }
 
 func (s *State) resetCamera() {
-	s.Camera = render.DefaultCamera()
+	if s.Camera.Spectator {
+		s.Camera = render.DefaultCamera().EnterSpectator(s.bounds())
+		s.lastSpectator = time.Time{}
+	} else {
+		s.Camera = render.DefaultCamera()
+	}
+	s.Hover = nil
 	s.invalidateCamera()
 }
 
@@ -442,6 +461,10 @@ func (s *State) panContent(dx, dy float64) {
 }
 
 func (s *State) zoomBy(factor float64) {
+	if s.Camera.Spectator {
+		s.adjustSpectatorSpeed(factor)
+		return
+	}
 	newZoom := s.Camera.Zoom * factor
 	if newZoom < 0.05 {
 		newZoom = 0.05
@@ -454,7 +477,7 @@ func (s *State) zoomBy(factor float64) {
 }
 
 func (s *State) zoomAt(factor float64, x, y, w, h float32) {
-	if !s.hasGeometry() || factor <= 0 || w <= 0 || h <= 0 {
+	if !s.hasGeometry() || factor <= 0 || w <= 0 || h <= 0 || s.Camera.Spectator {
 		return
 	}
 	newZoom := s.Camera.Zoom * factor
