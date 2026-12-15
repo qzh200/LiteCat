@@ -196,12 +196,3 @@ func Pick(doc *model.Document, origin, dir vec3, maxDist float64, filter LayerFi
 	return Hit{}, false
 }
 
-// WorldRayFromHit returns the ray origin/direction helper used by tests: it
-// wraps Projection.RayFromDIP in a public form.
-func WorldRayFromDIP(proj Projection, dipX, dipY float64) (origin, dir [3]float64, ok bool) {
-	o, d, ok := proj.RayFromDIP(dipX, dipY)
-	if !ok {
-		return origin, dir, false
-	}
-	return [3]float64(o), [3]float64(d), true
-}

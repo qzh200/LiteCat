@@ -80,25 +80,11 @@ func Render(scene *Scene, cam Camera, dipW, dipH int, pixelScale float64, opts R
 		return items[i].depth < items[j].depth
 	})
 
-	// Precompute camera-facing face list with shading factors.
-	type faceSpec struct {
-		bit     uint8
-		dir     vec3
-		shade   float64
-		corners [4]vec3 // offsets from block min corner
-	}
-	faces := [6]faceSpec{
-		{facePosX, vec3{1, 0, 0}, 0.83, [4]vec3{{1, 0, 0}, {1, 0, 1}, {1, 1, 1}, {1, 1, 0}}},
-		{faceNegX, vec3{-1, 0, 0}, 0.62, [4]vec3{{0, 0, 1}, {0, 0, 0}, {0, 1, 0}, {0, 1, 1}}},
-		{facePosY, vec3{0, 1, 0}, 1.00, [4]vec3{{0, 1, 0}, {1, 1, 0}, {1, 1, 1}, {0, 1, 1}}},
-		{faceNegY, vec3{0, -1, 0}, 0.45, [4]vec3{{0, 0, 1}, {1, 0, 1}, {1, 0, 0}, {0, 0, 0}}},
-		{facePosZ, vec3{0, 0, 1}, 0.93, [4]vec3{{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}}},
-		{faceNegZ, vec3{0, 0, -1}, 0.72, [4]vec3{{1, 0, 0}, {0, 0, 0}, {0, 1, 0}, {1, 1, 0}}},
-	}
+	// Precompute camera-facing face list.
 	var visible [6]int
 	visibleCount := 0
-	for i := range faces {
-		if faces[i].dir.dot(proj.Dir) > 1e-6 {
+	for i := range cubeFaces {
+		if cubeFaces[i].dir.dot(proj.Dir) > 1e-6 {
 			visible[visibleCount] = i
 			visibleCount++
 		}
@@ -114,7 +100,7 @@ func Render(scene *Scene, cam Camera, dipW, dipH int, pixelScale float64, opts R
 		bx, by, bz := float64(v.X), float64(v.Y), float64(v.Z)
 		for vi := range visibleCount {
 			fi := visible[vi]
-			f := &faces[fi]
+			f := &cubeFaces[fi]
 			if v.Faces&f.bit == 0 {
 				continue
 			}

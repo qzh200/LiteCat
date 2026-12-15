@@ -44,6 +44,15 @@ func TestStateColors(t *testing.T) {
 	if glass.A >= 245 {
 		t.Fatalf("glass alpha = %d", glass.A)
 	}
+	brickStairs := StateColor(model.BlockState{Name: "minecraft:brick_stairs"})
+	bricks := StateColor(model.BlockState{Name: "minecraft:bricks"})
+	if brickStairs.R != bricks.R || brickStairs.G != bricks.G || brickStairs.B != bricks.B {
+		t.Fatalf("brick_stairs color = %+v, want bricks color %+v", brickStairs, bricks)
+	}
+	quartzStairs := StateColor(model.BlockState{Name: "minecraft:quartz_stairs"})
+	if quartzStairs.R < 200 || quartzStairs.G < 200 || quartzStairs.B < 190 {
+		t.Fatalf("quartz_stairs color = %+v, want pale quartz", quartzStairs)
+	}
 	modA := StateColor(model.BlockState{Name: "mymod:reactor_core"})
 	modA2 := StateColor(model.BlockState{Name: "mymod:reactor_core"})
 	modB := StateColor(model.BlockState{Name: "mymod:other_core"})
@@ -53,7 +62,7 @@ func TestStateColors(t *testing.T) {
 }
 
 func TestBuildSceneCullsInteriorAndTransparencies(t *testing.T) {
-	doc := solidDoc(model.Vec3{3, 3, 3}, model.BlockState{Name: "minecraft:stone"})
+	doc := solidDoc(model.Vec3{X: 3, Y: 3, Z: 3}, model.BlockState{Name: "minecraft:stone"})
 	scene := BuildScene(doc, LayerFilter{})
 	if len(scene.Voxels) != 26 {
 		t.Fatalf("3x3x3 surface voxels = %d, want 26", len(scene.Voxels))
@@ -84,7 +93,7 @@ func TestBuildSceneCullsInteriorAndTransparencies(t *testing.T) {
 		t.Fatal("layer center voxel missing")
 	}
 	// Transparent neighbors do not occlude faces.
-	glassDoc := solidDoc(model.Vec3{2, 2, 2}, model.BlockState{Name: "minecraft:glass"})
+	glassDoc := solidDoc(model.Vec3{X: 2, Y: 2, Z: 2}, model.BlockState{Name: "minecraft:glass"})
 	glassScene := BuildScene(glassDoc, LayerFilter{})
 	if len(glassScene.Voxels) != 8 {
 		t.Fatalf("glass voxels = %d", len(glassScene.Voxels))
@@ -97,7 +106,7 @@ func TestBuildSceneCullsInteriorAndTransparencies(t *testing.T) {
 }
 
 func TestProjectionFitsBoundsAndUnprojects(t *testing.T) {
-	doc := solidDoc(model.Vec3{5, 3, 4}, model.BlockState{Name: "minecraft:stone"})
+	doc := solidDoc(model.Vec3{X: 5, Y: 3, Z: 4}, model.BlockState{Name: "minecraft:stone"})
 	bounds := doc.Bounds()
 	proj := BuildProjection(bounds, DefaultCamera(), 400, 300, 1)
 	for _, x := range []float64{0, 5} {
@@ -126,7 +135,7 @@ func TestProjectionFitsBoundsAndUnprojects(t *testing.T) {
 }
 
 func TestRenderDeterministicAndNonEmpty(t *testing.T) {
-	doc := solidDoc(model.Vec3{3, 3, 3}, model.BlockState{Name: "minecraft:stone"})
+	doc := solidDoc(model.Vec3{X: 3, Y: 3, Z: 3}, model.BlockState{Name: "minecraft:stone"})
 	scene := BuildScene(doc, LayerFilter{})
 	f1 := Render(scene, DefaultCamera(), 400, 300, 1, DefaultRenderOptions())
 	f2 := Render(scene, DefaultCamera(), 400, 300, 1, DefaultRenderOptions())
@@ -165,7 +174,7 @@ func TestRenderDeterministicAndNonEmpty(t *testing.T) {
 func TestPickAxisAlignedNearestFace(t *testing.T) {
 	// 1x1x2 column: stone at z=0, gold at z=1. Camera at +Z looking along -Z.
 	doc := model.NewDocument(model.FormatLitematic)
-	r := model.EmptyRegion("r", model.Vec3{}, model.Vec3{1, 1, 2})
+	r := model.EmptyRegion("r", model.Vec3{}, model.Vec3{X: 1, Y: 1, Z: 2})
 	r.SetLocal(0, 0, 0, r.Intern(model.BlockState{Name: "minecraft:stone"}))
 	r.SetLocal(0, 0, 1, r.Intern(model.BlockState{Name: "minecraft:gold_block"}))
 	doc.AddRegion(r)
@@ -196,7 +205,7 @@ func TestPickAxisAlignedNearestFace(t *testing.T) {
 func TestPickHonorsLayerFilterAndTransparency(t *testing.T) {
 	// Column of stone at y=0 and glass at y=1.
 	doc := model.NewDocument(model.FormatLitematic)
-	r := model.EmptyRegion("r", model.Vec3{}, model.Vec3{1, 2, 1})
+	r := model.EmptyRegion("r", model.Vec3{}, model.Vec3{X: 1, Y: 2, Z: 1})
 	r.SetLocal(0, 0, 0, r.Intern(model.BlockState{Name: "minecraft:stone"}))
 	r.SetLocal(0, 1, 0, r.Intern(model.BlockState{Name: "minecraft:glass"}))
 	doc.AddRegion(r)
@@ -227,7 +236,7 @@ func TestPickHonorsLayerFilterAndTransparency(t *testing.T) {
 
 func TestPickThroughNegativeCoordinates(t *testing.T) {
 	doc := model.NewDocument(model.FormatLitematic)
-	r := model.EmptyRegion("neg", model.Vec3{X: -5, Y: -2, Z: -3}, model.Vec3{2, 2, 2})
+	r := model.EmptyRegion("neg", model.Vec3{X: -5, Y: -2, Z: -3}, model.Vec3{X: 2, Y: 2, Z: 2})
 	for i := range r.Blocks {
 		r.Blocks[i] = r.Intern(model.BlockState{Name: "minecraft:stone"})
 	}
@@ -248,7 +257,7 @@ func TestPickThroughNegativeCoordinates(t *testing.T) {
 
 func TestImageStrideCopy(t *testing.T) {
 	// Ensure rendering writes into a fresh image with the standard 4-byte stride.
-	doc := solidDoc(model.Vec3{1, 1, 1}, model.BlockState{Name: "minecraft:stone"})
+	doc := solidDoc(model.Vec3{X: 1, Y: 1, Z: 1}, model.BlockState{Name: "minecraft:stone"})
 	frame := Render(BuildScene(doc, LayerFilter{}), DefaultCamera(), 64, 64, 1, DefaultRenderOptions())
 	img := frame.Image
 	if img.Stride != 64*4 {

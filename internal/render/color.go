@@ -218,6 +218,12 @@ func buildExactColors() map[string][3]uint8 {
 	add(0x6B4A3A, "note_block", "jukebox")
 	add(0x2F2F5A, "enchanting_table", "crying_obsidian")
 	add(0x7A7A7A, "smooth_stone_slab")
+	add(0xDCDCD7, "calcite")
+	add(0x6E6E62, "tuff")
+	add(0x69695E, "tuff_bricks")
+	add(0x727268, "polished_tuff", "chiseled_tuff")
+	add(0x8B5A45, "dripstone_block", "pointed_dripstone")
+	add(0x0D1F2A, "sculk", "sculk_vein", "sculk_catalyst", "sculk_shrieker")
 	add(0xE8E8E8, "white_wool")
 	add(0x8B5A2B, "oak_planks")
 	add(0x3F3F3F, "hopper", "minecart")
@@ -314,15 +320,42 @@ func stateColor(base, full string) ([3]uint8, bool) {
 			return c, true
 		}
 	}
-	// Common prefix/suffix hints for modded or newer vanilla blocks.
-	switch {
-	case strings.Contains(base, "stairs") || strings.Contains(base, "slab") || strings.Contains(base, "wall"):
-		// Let exact/wood/dye rules win first; fall back to stone-ish tones.
-		return rgb(0x8B8B8B), true
-	case strings.HasPrefix(base, "stripped_"):
-		return stateColor(strings.TrimPrefix(base, "stripped_"), full)
+	if strings.HasPrefix(base, "stripped_") {
+		if c, ok := stateColor(strings.TrimPrefix(base, "stripped_"), full); ok {
+			return c, true
+		}
+	}
+	// Shape variants inherit their material's color: brick_stairs -> bricks,
+	// quartz_slab -> quartz_block, stone_brick_wall -> stone_bricks.
+	for _, suffix := range materialSuffixes {
+		if !strings.HasSuffix(base, suffix) {
+			continue
+		}
+		stem := strings.TrimSuffix(base, suffix)
+		if stem == "" {
+			continue
+		}
+		candidates := []string{stem, stem + "s", stem + "es", stem + "_block", stem + "_bricks", stem + "_planks", stem + "_tiles"}
+		for _, cand := range candidates {
+			if c, ok := exactColors[cand]; ok {
+				return c, true
+			}
+		}
+		for _, cand := range candidates {
+			if len(cand) >= len(base) {
+				continue
+			}
+			if c, ok := stateColor(cand, full); ok {
+				return c, true
+			}
+		}
 	}
 	return [3]uint8{}, false
+}
+
+var materialSuffixes = []string{
+	"_stairs", "_slab", "_wall", "_fence_gate", "_fence", "_trapdoor", "_door",
+	"_pressure_plate", "_button", "_wall_sign", "_sign", "_chest",
 }
 
 func specialAlpha(base string) (uint8, bool) {
