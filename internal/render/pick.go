@@ -195,4 +195,3 @@ func Pick(doc *model.Document, origin, dir vec3, maxDist float64, filter LayerFi
 	}
 	return Hit{}, false
 }
-

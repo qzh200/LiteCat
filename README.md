@@ -95,7 +95,7 @@ go build -o bin/litecat.exe ./cmd/litecat
 # 运行并直接打开示例
 ./bin/litecat.exe samples/cottage.litematic
 
-# 全部测试
+# 全部测试（本地存在 example/ 真实投影文件时会自动纳入测试）
 go test ./...
 
 # 重新生成示例与文档截图
@@ -104,6 +104,9 @@ go run ./tools/genscreenshots
 ```
 
 示例文件：`samples/cottage.{litematic,schem,schematic,nbt}`（12×10×12 小屋，423 个非空气方块，覆盖玻璃/水等透明方块与方块属性）。
+
+真实测试数据：`example/` 是本地的历史投影文件（`.litematic` / `.nbt` 等），已写入 `.gitignore`，不纳入 Git。
+`go test ./...` 会自动运行 `internal/formats/example_test.go`（逐个解码、原格式往返、四格式互转并校验尺寸/空气分布/方块状态）与 `internal/screen/example_test.go`（逐个打开、构建场景并执行软件渲染）；目录不存在时这些用例自动跳过。
 
 ## 已知边界
 
