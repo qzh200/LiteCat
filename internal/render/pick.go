@@ -45,42 +45,30 @@ func Pick(doc *model.Document, origin, dir vec3, maxDist float64, filter LayerFi
 	}
 	minY, maxY := bounds.Min.Y, bounds.Max.Y
 	if filter.Enabled {
-		if filter.YMin > minY {
-			minY = filter.YMin
-		}
-		if filter.YMax < maxY {
-			maxY = filter.YMax
-		}
+		minY, maxY = max(minY, filter.YMin), min(maxY, filter.YMax)
 		if minY > maxY {
 			return Hit{}, false
 		}
 	}
 	lo := vec3{float64(bounds.Min.X), float64(minY), float64(bounds.Min.Z)}
 	hi := vec3{float64(bounds.Max.X + 1), float64(maxY + 1), float64(bounds.Max.Z + 1)}
-	entry := 0.0
-	entryAxis := -1
-	exit := math.Inf(1)
+	entry, exit, entryAxis := 0.0, math.Inf(1), -1
 	for axis := range 3 {
-		o := origin[axis]
-		d := dir[axis]
+		o, d := origin[axis], dir[axis]
 		if math.Abs(d) < axisEpsilon {
 			if o < lo[axis] || o >= hi[axis] {
 				return Hit{}, false
 			}
 			continue
 		}
-		near := (lo[axis] - o) / d
-		far := (hi[axis] - o) / d
+		near, far := (lo[axis]-o)/d, (hi[axis]-o)/d
 		if near > far {
 			near, far = far, near
 		}
 		if near > entry {
-			entry = near
-			entryAxis = axis
+			entry, entryAxis = near, axis
 		}
-		if far < exit {
-			exit = far
-		}
+		exit = min(exit, far)
 		if entry > exit {
 			return Hit{}, false
 		}
@@ -88,58 +76,44 @@ func Pick(doc *model.Document, origin, dir vec3, maxDist float64, filter LayerFi
 	if exit < 0 || entry > maxDist {
 		return Hit{}, false
 	}
-	if entry < 0 {
-		entry = 0
-	}
+	entry = max(entry, 0)
 	point := origin.add(dir.scale(entry))
 	if entry > 0 {
 		point = point.add(dir.scale(entryNudge))
 	}
-	cx := int(math.Floor(point[0]))
-	cy := int(math.Floor(point[1]))
-	cz := int(math.Floor(point[2]))
-	cell := [3]int{cx, cy, cz}
+	cell := [3]int{int(math.Floor(point[0])), int(math.Floor(point[1])), int(math.Floor(point[2]))}
 	var step [3]int
 	var tDelta, tMax [3]float64
 	for axis := range 3 {
 		d := dir[axis]
 		switch {
 		case d > 0:
-			step[axis] = 1
-			tDelta[axis] = 1 / d
+			step[axis], tDelta[axis] = 1, 1/d
 			tMax[axis] = (float64(cell[axis]+1) - point[axis]) * tDelta[axis]
 		case d < 0:
-			step[axis] = -1
-			tDelta[axis] = -1 / d
+			step[axis], tDelta[axis] = -1, -1/d
 			tMax[axis] = (point[axis] - float64(cell[axis])) * tDelta[axis]
 		default:
-			step[axis] = 0
-			tDelta[axis] = math.Inf(1)
-			tMax[axis] = math.Inf(1)
+			tDelta[axis], tMax[axis] = math.Inf(1), math.Inf(1)
 		}
 	}
 	var face [3]int
 	if entryAxis >= 0 {
+		face[entryAxis] = 1
 		if dir[entryAxis] > 0 {
 			face[entryAxis] = -1
-		} else {
-			face[entryAxis] = 1
 		}
 	}
-	faceVec := vec3{float64(face[0]), float64(face[1]), float64(face[2])}
-	t := entry
 	minCell := [3]int{bounds.Min.X, minY, bounds.Min.Z}
 	maxCell := [3]int{bounds.Max.X, maxY, bounds.Max.Z}
 	inBox := func() bool {
-		return cell[0] >= minCell[0] && cell[0] <= maxCell[0] &&
-			cell[1] >= minCell[1] && cell[1] <= maxCell[1] &&
-			cell[2] >= minCell[2] && cell[2] <= maxCell[2]
+		return cell[0] >= minCell[0] && cell[0] <= maxCell[0] && cell[1] >= minCell[1] && cell[1] <= maxCell[1] && cell[2] >= minCell[2] && cell[2] <= maxCell[2]
 	}
 	if !inBox() {
 		return Hit{}, false
 	}
 	world := model.Vec3{X: cell[0], Y: cell[1], Z: cell[2]}
-	for steps := 0; steps < maxPickSteps; steps++ {
+	for steps, t := 0, entry; steps < maxPickSteps; steps++ {
 		if filter.allows(world.Y) {
 			for ri, r := range doc.Regions {
 				if !r.ContainsWorld(world) {
@@ -150,15 +124,7 @@ func Pick(doc *model.Document, origin, dir vec3, maxDist float64, filter LayerFi
 				if st.IsAir() {
 					continue
 				}
-				return Hit{
-					Region: ri,
-					Local:  local,
-					World:  world,
-					Face:   model.Vec3{X: int(faceVec[0]), Y: int(faceVec[1]), Z: int(faceVec[2])},
-					Dist:   t,
-					State:  st,
-					Pidx:   r.StateIndexAt(local.X, local.Y, local.Z),
-				}, true
+				return Hit{Region: ri, Local: local, World: world, Face: model.Vec3{X: face[0], Y: face[1], Z: face[2]}, Dist: t, State: st, Pidx: r.StateIndexAt(local.X, local.Y, local.Z)}, true
 			}
 		}
 		axis := 0
@@ -171,8 +137,8 @@ func Pick(doc *model.Document, origin, dir vec3, maxDist float64, filter LayerFi
 		tMax[axis] += tDelta[axis]
 		cell[axis] += step[axis]
 		world = model.Vec3{X: cell[0], Y: cell[1], Z: cell[2]}
-		faceVec = vec3{}
-		faceVec[axis] = float64(-step[axis])
+		face = [3]int{}
+		face[axis] = -step[axis]
 		t = entry + next
 		if t > maxDist || !inBox() {
 			return Hit{}, false

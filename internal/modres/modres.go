@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,7 +28,6 @@ func (r Report) ModCount() int { return len(r.Mods) }
 
 type textureEntry struct {
 	jar  *zip.Reader
-	name string
 	file *zip.File
 	path string
 }
@@ -45,14 +43,19 @@ type Store struct {
 	generation uint64
 	vanilla    bool
 }
-type decodedTexture struct {
-	img image.Image
-	ok  bool
-}
+type decodedTexture struct{ img image.Image }
 type resolvedBlock struct {
 	model BlockModel
 	ok    bool
 }
+type nsSet map[string]bool
+
+func (m nsSet) add(ns string) {
+	if ns != "" {
+		m[ns] = true
+	}
+}
+func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
 
 var (
 	globalMu          sync.RWMutex
@@ -117,38 +120,16 @@ func LoadOfficialDir(dir string) (*Store, error) {
 		return nil, fmt.Errorf("版本资源缺失: %s", filepath.Join(base, "blockstates"))
 	}
 	s := newStore(0)
-	s.vanilla = true
-	s.report.Dir = dir
-	seenNS := map[string]bool{}
-	addNS := func(ns string) {
-		if ns != "" {
-			seenNS[ns] = true
-		}
-	}
-	_ = filepath.WalkDir(base, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		rel, err := filepath.Rel(base, path)
-		if err != nil {
-			return nil
-		}
-		parts := strings.Split(filepath.ToSlash(rel), "/")
-		if len(parts) < 2 {
-			return nil
-		}
-		kind, rest := parts[0], strings.Join(parts[1:], "/")
-		if kind != "blockstates" && kind != "models" && kind != "textures" && kind != "lang" {
-			return nil
-		}
-		read := func() ([]byte, error) { return os.ReadFile(path) }
-		s.addEntry("minecraft", kind, rest, filepath.ToSlash(rel), read, textureEntry{path: path}, addNS)
-		return nil
+	s.vanilla, s.report.Dir = true, dir
+	seen := nsSet{}
+	s.scanDir(base, base, seen, func(rel string) (string, string, string, bool) {
+		parts := strings.Split(rel, "/")
+		return "minecraft", parts[0], strings.Join(parts[1:], "/"), true
 	})
 	if len(s.states) == 0 {
 		return nil, fmt.Errorf("版本 %s 缺少方块数据", filepath.Base(dir))
 	}
-	s.finishReport(seenNS)
+	s.finishReport(seen)
 	return s, nil
 }
 func (s *Store) BlockIDs() []string {
@@ -227,10 +208,12 @@ func (s *Store) EntityTexture(ns, entity string) image.Image {
 	if best == "" {
 		bestScore := 0
 		for k := range s.textures {
-			if strings.HasPrefix(k, prefix) {
-				if score := entityTextureScore(k[len(prefix):], entity); score > bestScore || score == bestScore && score > 0 && k < best {
-					best, bestScore = k, score
-				}
+			if !strings.HasPrefix(k, prefix) {
+				continue
+			}
+			score := entityTextureScore(k[len(prefix):], entity)
+			if score > bestScore || score == bestScore && score > 0 && k < best {
+				best, bestScore = k, score
 			}
 		}
 	}
@@ -245,24 +228,27 @@ func EntityIcon(id string) image.Image {
 	}
 	return Active().EntityTexture(ns, path)
 }
+func setProp(out map[string]string, k, v string) map[string]string {
+	if v == "" {
+		return out
+	}
+	if out == nil {
+		out = map[string]string{}
+	}
+	out[k] = v
+	return out
+}
 func propsFromCond(cond string) map[string]string {
 	var out map[string]string
-	for _, part := range strings.Split(cond, ",") {
+	for part := range strings.SplitSeq(cond, ",") {
 		k, vraw, ok := strings.Cut(strings.TrimSpace(part), "=")
 		if !ok {
 			continue
 		}
-		if i := strings.IndexByte(vraw, '|'); i >= 0 {
-			vraw = vraw[:i]
+		vraw, _, _ = strings.Cut(vraw, "|")
+		if k = strings.TrimSpace(k); k != "" {
+			out = setProp(out, k, strings.TrimSpace(vraw))
 		}
-		k, v := strings.TrimSpace(k), strings.TrimSpace(vraw)
-		if k == "" || v == "" {
-			continue
-		}
-		if out == nil {
-			out = map[string]string{}
-		}
-		out[k] = v
 	}
 	return out
 }
@@ -271,46 +257,37 @@ func propsFromWhen(raw json.RawMessage) map[string]string {
 		return nil
 	}
 	var cond string
-	if err := json.Unmarshal(raw, &cond); err == nil {
+	if json.Unmarshal(raw, &cond) == nil {
 		return propsFromCond(cond)
 	}
 	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &obj); err != nil {
+	if json.Unmarshal(raw, &obj) != nil {
 		return nil
-	}
-	var out map[string]string
-	merge := func(src map[string]string) {
-		for k, v := range src {
-			if out == nil {
-				out = map[string]string{}
-			}
-			out[k] = v
-		}
 	}
 	for _, group := range []string{"OR", "AND"} {
 		if g, ok := obj[group]; ok {
 			var list []json.RawMessage
 			if json.Unmarshal(g, &list) == nil && len(list) > 0 {
-				merge(propsFromWhen(list[0]))
+				return propsFromWhen(list[0])
 			}
-			return out
+			return nil
 		}
 	}
+	out := map[string]string{}
 	for k, rv := range obj {
 		var want string
 		if json.Unmarshal(rv, &want) == nil {
-			if i := strings.IndexByte(want, '|'); i >= 0 {
-				want = want[:i]
-			}
-			if want = strings.TrimSpace(want); want != "" {
-				merge(map[string]string{k: want})
-			}
+			want, _, _ = strings.Cut(want, "|")
+			out = setProp(out, k, strings.TrimSpace(want))
 			continue
 		}
 		var list []string
 		if json.Unmarshal(rv, &list) == nil && len(list) > 0 && strings.TrimSpace(list[0]) != "" {
-			merge(map[string]string{k: list[0]})
+			out = setProp(out, k, list[0])
 		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -322,23 +299,13 @@ func (s *Store) DefaultProps(ns, block string) map[string]string {
 	if !ok {
 		return nil
 	}
-	var bs struct {
-		Variants  map[string]json.RawMessage `json:"variants"`
-		Multipart []struct {
-			When json.RawMessage `json:"when"`
-		} `json:"multipart"`
-	}
+	var bs blockState
 	if json.Unmarshal(data, &bs) != nil {
 		return nil
 	}
 	if len(bs.Variants) > 0 {
-		keys := make([]string, 0, len(bs.Variants))
-		for k := range bs.Variants {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
 		bestKey, bestScore := "", 1<<30
-		for _, k := range keys {
+		for _, k := range sortedKeys(bs.Variants) {
 			if score := defaultVariantScore(parseVariantKey(k)); score < bestScore {
 				bestKey, bestScore = k, score
 			}
@@ -371,64 +338,49 @@ func LoadDir(dir string) (Report, error) {
 	if err != nil {
 		return store.report, err
 	}
-	names := make([]string, 0, len(entries))
+	seen := nsSet{}
 	for _, e := range entries {
-		names = append(names, e.Name())
-	}
-	sort.Strings(names)
-	seenNS := map[string]bool{}
-	addNS := func(ns string) {
-		if ns != "" {
-			seenNS[ns] = true
-		}
-	}
-	for _, name := range names {
+		name := e.Name()
 		full := filepath.Join(dir, name)
 		info, err := os.Stat(full)
 		if err != nil {
 			continue
 		}
+		loaded := false
 		if info.IsDir() {
-			if st, err := os.Stat(filepath.Join(full, "assets")); err == nil && st.IsDir() {
-				if store.scanFolder(full, name, addNS) {
-					store.report.Mods = append(store.report.Mods, name)
-				}
+			st, err := os.Stat(filepath.Join(full, "assets"))
+			if err == nil && st.IsDir() {
+				loaded = store.scanFolder(full, seen)
 			}
-			continue
+		} else if ext := strings.ToLower(filepath.Ext(name)); ext == ".jar" || ext == ".zip" {
+			loaded = store.scanJar(full, name, seen)
 		}
-		switch strings.ToLower(filepath.Ext(name)) {
-		case ".jar", ".zip":
-			if store.scanJar(full, name, addNS) {
-				store.report.Mods = append(store.report.Mods, name)
-			}
+		if loaded {
+			store.report.Mods = append(store.report.Mods, name)
 		}
 	}
-	store.finishReport(seenNS)
+	store.finishReport(seen)
 	globalMu.Lock()
 	active = store
 	globalMu.Unlock()
 	return store.report, nil
 }
-func (s *Store) finishReport(seenNS map[string]bool) {
-	s.report.Textures = len(s.textures)
-	s.report.Models = len(s.models)
-	s.report.Blockstates = len(s.states)
-	for ns := range seenNS {
-		s.report.Namespaces = append(s.report.Namespaces, ns)
-	}
-	sort.Strings(s.report.Namespaces)
+func (s *Store) finishReport(seen nsSet) {
+	s.report.Textures, s.report.Models, s.report.Blockstates = len(s.textures), len(s.models), len(s.states)
+	s.report.Namespaces = slices.Sorted(maps.Keys(seen))
 	for _, locales := range s.langs {
-		for key := range locales["zh_cn"] {
-			if strings.HasPrefix(key, "block.") {
-				s.report.Names++
-			}
-		}
-		for key := range locales["en_us"] {
-			if strings.HasPrefix(key, "block.") {
-				s.report.NamesEn++
-			}
+		s.report.Names += countPrefixed(locales["zh_cn"], "block.")
+		s.report.NamesEn += countPrefixed(locales["en_us"], "block.")
+	}
+}
+func countPrefixed(m map[string]string, prefix string) int {
+	n := 0
+	for key := range m {
+		if strings.HasPrefix(key, prefix) {
+			n++
 		}
 	}
+	return n
 }
 func (s *Store) issue(format string, args ...any) {
 	if len(s.report.Issues) < 32 {
@@ -450,40 +402,30 @@ func readZipEntry(f *zip.File, limit int64) ([]byte, error) {
 	defer rc.Close()
 	return readLimited(rc, limit)
 }
-func (s *Store) addEntry(ns, kind, rest, entry string, read func() ([]byte, error), tex textureEntry, addNS func(string)) bool {
+func (s *Store) addEntry(ns, kind, rest string, read func() ([]byte, error), tex textureEntry, seen nsSet) bool {
 	switch kind {
+	case "textures":
+		p, ok := strings.CutSuffix(rest, ".png")
+		if !ok || p == "" {
+			return false
+		}
+		s.textures[ns+":"+p] = tex
 	case "lang":
-		if !strings.HasSuffix(rest, ".json") {
+		p, ok := strings.CutSuffix(rest, ".json")
+		if !ok {
 			return false
 		}
 		data, err := read()
-		if err != nil || len(data) > 8<<20 {
+		if err != nil || len(data) > 8<<20 || !s.addLang(ns, p, data) {
 			return false
-		}
-		if s.addLang(ns, strings.TrimSuffix(rest, ".json"), data) {
-			addNS(ns)
-			return true
-		}
-	case "textures":
-		if !strings.HasSuffix(rest, ".png") {
-			return false
-		}
-		p := strings.TrimSuffix(rest, ".png")
-		if p != "" {
-			s.textures[ns+":"+p] = tex
-			addNS(ns)
-			return true
 		}
 	case "models", "blockstates":
-		if !strings.HasSuffix(rest, ".json") {
+		p, ok := strings.CutSuffix(rest, ".json")
+		if !ok || p == "" {
 			return false
 		}
 		data, err := read()
 		if err != nil || len(data) > 4<<20 {
-			return false
-		}
-		p := strings.TrimSuffix(rest, ".json")
-		if p == "" {
 			return false
 		}
 		if kind == "models" {
@@ -491,12 +433,20 @@ func (s *Store) addEntry(ns, kind, rest, entry string, read func() ([]byte, erro
 		} else {
 			s.states[ns+":"+p] = data
 		}
-		addNS(ns)
-		return true
+	default:
+		return false
 	}
-	return false
+	seen.add(ns)
+	return true
 }
-func (s *Store) scanJar(path, name string, addNS func(string)) bool {
+func splitAsset(rel string) (ns, kind, rest string, ok bool) {
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) < 4 || parts[0] != "assets" {
+		return "", "", "", false
+	}
+	return parts[1], parts[2], strings.Join(parts[3:], "/"), true
+}
+func (s *Store) scanJar(path, name string, seen nsSet) bool {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		s.issue("%s: 读取失败: %v", name, err)
@@ -509,24 +459,20 @@ func (s *Store) scanJar(path, name string, addNS func(string)) bool {
 	}
 	loaded := false
 	for _, f := range zr.File {
-		entry := strings.ReplaceAll(f.Name, "\\", "/")
-		parts := strings.Split(entry, "/")
-		if len(parts) < 4 || parts[0] != "assets" {
+		ns, kind, rest, ok := splitAsset(strings.ReplaceAll(f.Name, "\\", "/"))
+		if !ok || kind == "lang" && strings.ContainsRune(rest, '/') {
 			continue
 		}
-		ns, kind, rest := parts[1], parts[2], strings.Join(parts[3:], "/")
-		if kind == "lang" && len(parts) != 4 {
-			continue
-		}
-		if s.addEntry(ns, kind, rest, entry, func() ([]byte, error) { return readZipEntry(f, 4<<20) }, textureEntry{jar: zr, name: name, file: f}, addNS) {
+		read := func() ([]byte, error) { return readZipEntry(f, 4<<20) }
+		if s.addEntry(ns, kind, rest, read, textureEntry{jar: zr, file: f}, seen) {
 			loaded = true
 		}
 	}
 	return loaded
 }
-func (s *Store) scanFolder(root, name string, addNS func(string)) bool {
+func (s *Store) scanDir(base, root string, seen nsSet, parse func(string) (string, string, string, bool)) bool {
 	loaded := false
-	_ = filepath.WalkDir(filepath.Join(root, "assets"), func(path string, d os.DirEntry, err error) error {
+	_ = filepath.WalkDir(base, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}
@@ -534,18 +480,20 @@ func (s *Store) scanFolder(root, name string, addNS func(string)) bool {
 		if err != nil {
 			return nil
 		}
-		parts := strings.Split(filepath.ToSlash(rel), "/")
-		if len(parts) < 4 || parts[0] != "assets" {
+		ns, kind, rest, ok := parse(filepath.ToSlash(rel))
+		if !ok {
 			return nil
 		}
-		ns, kind, rest := parts[1], parts[2], strings.Join(parts[3:], "/")
 		read := func() ([]byte, error) { return os.ReadFile(path) }
-		if s.addEntry(ns, kind, rest, filepath.ToSlash(rel), read, textureEntry{path: path}, addNS) {
+		if s.addEntry(ns, kind, rest, read, textureEntry{path: path}, seen) {
 			loaded = true
 		}
 		return nil
 	})
 	return loaded
+}
+func (s *Store) scanFolder(root string, seen nsSet) bool {
+	return s.scanDir(filepath.Join(root, "assets"), root, seen, splitAsset)
 }
 func (s *Store) addLang(ns, locale string, data []byte) bool {
 	var raw map[string]any
@@ -558,17 +506,13 @@ func (s *Store) addLang(ns, locale string, data []byte) bool {
 		return false
 	}
 	loc := strings.ToLower(strings.ReplaceAll(locale, "-", "_"))
-	byLoc := s.langs[ns]
-	if byLoc == nil {
-		byLoc = map[string]map[string]string{}
-		s.langs[ns] = byLoc
+	if s.langs[ns] == nil {
+		s.langs[ns] = map[string]map[string]string{}
 	}
-	if byLoc[loc] == nil {
-		byLoc[loc] = map[string]string{}
+	if s.langs[ns][loc] == nil {
+		s.langs[ns][loc] = map[string]string{}
 	}
-	for k, v := range flat {
-		byLoc[loc][k] = v
-	}
+	maps.Copy(s.langs[ns][loc], flat)
 	return true
 }
 func flattenLang(in map[string]any, prefix string, out map[string]string) {
@@ -585,22 +529,24 @@ func flattenLang(in map[string]any, prefix string, out map[string]string) {
 		}
 	}
 }
+func localeOrder(byLoc map[string]map[string]string) []string {
+	locales := []string{"zh_cn", "zh_tw", "en_us"}
+	for loc := range byLoc {
+		if !slices.Contains(locales[:3], loc) {
+			locales = append(locales, loc)
+		}
+	}
+	slices.Sort(locales[3:])
+	return locales
+}
 func (s *Store) BlockName(ns, block string) (string, bool) {
 	if s == nil || ns == "" || block == "" {
 		return "", false
 	}
-	locales := []string{"zh_cn", "zh_tw", "en_us"}
 	if strings.ContainsRune(block, ':') {
 		ns, block = splitRef(block)
 	}
-	byLoc := s.langs[ns]
-	for loc := range byLoc {
-		if loc != "zh_cn" && loc != "zh_tw" && loc != "en_us" {
-			locales = append(locales, loc)
-		}
-	}
-	sort.Strings(locales[3:])
-	return s.BlockNameLocale(ns, block, locales...)
+	return s.BlockNameLocale(ns, block, localeOrder(s.langs[ns])...)
 }
 
 func (s *Store) langText(ns string, locales []string, keys ...string) (string, bool) {
@@ -623,9 +569,7 @@ func (s *Store) langText(ns string, locales []string, keys ...string) (string, b
 	return "", false
 }
 
-// BlockNameLocale resolves a block name only from the requested locales, in
-// order. Runtime version stores may ship English-only language files, so
-// callers that need Chinese can avoid overriding their own localized fallback.
+// BlockNameLocale resolves only the requested locales so English-only stores cannot override localized fallbacks.
 func (s *Store) BlockNameLocale(ns, block string, locales ...string) (string, bool) {
 	if s == nil || ns == "" || block == "" || len(locales) == 0 {
 		return "", false
@@ -643,14 +587,7 @@ func (s *Store) EntityName(ns, entity string) (string, bool) {
 	if strings.ContainsRune(entity, ':') {
 		ns, entity = splitRef(entity)
 	}
-	locales := []string{"zh_cn", "zh_tw", "en_us"}
-	for loc := range s.langs[ns] {
-		if loc != "zh_cn" && loc != "zh_tw" && loc != "en_us" {
-			locales = append(locales, loc)
-		}
-	}
-	sort.Strings(locales[3:])
-	return s.langText(ns, locales, "entity."+ns+"."+entity, "entity."+entity)
+	return s.langText(ns, localeOrder(s.langs[ns]), "entity."+ns+"."+entity, "entity."+entity)
 }
 func (s *Store) EntityNameLocale(ns, entity string, locales ...string) (string, bool) {
 	if strings.ContainsRune(entity, ':') {
@@ -658,38 +595,28 @@ func (s *Store) EntityNameLocale(ns, entity string, locales ...string) (string, 
 	}
 	return s.langText(ns, locales, "entity."+ns+"."+entity, "entity."+entity)
 }
+
+var defaultPropPrefs = map[string]struct {
+	want  string
+	score int
+}{
+	"facing": {"north", 2}, "axis": {"y", 2}, "half": {"bottom", 4}, "type": {"bottom", 4},
+	"shape": {"straight", 6}, "hinge": {"left", 1},
+	"open": {"false", 3}, "powered": {"false", 3}, "lit": {"false", 3}, "waterlogged": {"false", 3},
+	"in_wall": {"false", 3}, "attached": {"false", 3}, "hanging": {"false", 3}, "conditional": {"false", 3},
+	"locked": {"false", 3}, "signal_fire": {"false", 3}, "persistent": {"false", 3}, "snowy": {"false", 3},
+}
+var dirProps = map[string]bool{"north": true, "south": true, "east": true, "west": true, "up": true, "down": true}
+
 func defaultVariantScore(props map[string]string) int {
 	score := 0
 	for k, v := range props {
-		switch k {
-		case "facing":
-			if v != "north" {
-				score += 2
+		if p, ok := defaultPropPrefs[k]; ok {
+			if v != p.want {
+				score += p.score
 			}
-		case "half", "type":
-			if v != "bottom" {
-				score += 4
-			}
-		case "shape":
-			if v != "straight" {
-				score += 6
-			}
-		case "axis":
-			if v != "y" {
-				score += 2
-			}
-		case "hinge":
-			if v != "left" {
-				score += 1
-			}
-		case "open", "powered", "lit", "waterlogged", "in_wall", "attached", "hanging", "conditional", "locked", "signal_fire", "persistent", "snowy":
-			if v != "false" {
-				score += 3
-			}
-		case "north", "south", "east", "west", "up", "down":
-			if v == "true" {
-				score += 2
-			}
+		} else if dirProps[k] && v == "true" {
+			score += 2
 		}
 	}
 	return score
@@ -703,45 +630,35 @@ func (s *Store) Texture(ref string) image.Image {
 		return nil
 	}
 	if v, ok := s.decoded.Load(ref); ok {
-		dt := v.(decodedTexture)
-		if dt.ok {
-			return dt.img
-		}
-		return nil
+		return v.(decodedTexture).img
 	}
-	img, ok := s.loadTexture(ref)
-	s.decoded.Store(ref, decodedTexture{img: img, ok: ok})
+	img := s.loadTexture(ref)
+	s.decoded.Store(ref, decodedTexture{img: img})
 	return img
 }
-func (s *Store) loadTexture(ref string) (image.Image, bool) {
+func (s *Store) loadTexture(ref string) image.Image {
 	entry, ok := s.textures[ref]
 	if !ok {
-		return nil, false
+		return nil
 	}
-	var r io.Reader
-	switch {
-	case entry.jar != nil && entry.file != nil:
-		rc, err := entry.file.Open()
-		if err != nil {
-			return nil, false
-		}
-		defer rc.Close()
-		r = rc
-	case entry.path != "":
-		f, err := os.Open(entry.path)
-		if err != nil {
-			return nil, false
-		}
-		defer f.Close()
-		r = f
-	default:
-		return nil, false
+	var rc io.ReadCloser
+	var err error
+	if entry.jar != nil && entry.file != nil {
+		rc, err = entry.file.Open()
+	} else if entry.path != "" {
+		rc, err = os.Open(entry.path)
+	} else {
+		return nil
 	}
-	img, err := png.Decode(r)
 	if err != nil {
-		return nil, false
+		return nil
 	}
-	return img, true
+	defer rc.Close()
+	img, err := png.Decode(rc)
+	if err != nil {
+		return nil
+	}
+	return img
 }
 func normalizeRef(ref string) string {
 	ref = strings.TrimPrefix(strings.TrimSpace(ref), "#")

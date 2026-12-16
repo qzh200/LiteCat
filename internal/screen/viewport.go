@@ -13,14 +13,9 @@ import (
 )
 
 const (
-	headerHeight   = 58
-	bodyPad        = 14
-	bodyGap        = 14
-	leftWidth      = 274
-	rightWidth     = 314
-	centerToolbarH = 44
-	centerStatusH  = 32
-	centerDividerH = 1
+	headerHeight, bodyPad, bodyGap                = 58, 14, 14
+	leftWidth, rightWidth                         = 274, 314
+	centerToolbarH, centerStatusH, centerDividerH = 44, 32, 1
 )
 
 func canvasSize(windowW, windowH int) (int, int) {
@@ -36,45 +31,34 @@ func (s *State) syncSpectatorPointerLock(canvasW, canvasH, windowW, windowH int)
 	}
 	want := s.Camera.Spectator && s.hasGeometry() && canvasW >= 8 && canvasH >= 8
 	if !want {
-		if s.pointerLocked {
-			host.UpdatePointerLock(false, 0, 0, 0, 0, 0, 0)
-			s.pointerLocked = false
-		}
+		when(s.pointerLocked, func() { host.UpdatePointerLock(false, 0, 0, 0, 0, 0, 0); s.pointerLocked = false })
 		s.spectatorLockPending = false
 		return
 	}
 	ox, oy := canvasOriginDIP()
 	host.UpdatePointerLock(true, ox, oy, float32(canvasW), float32(canvasH), float32(windowW), float32(windowH))
 	s.pointerLocked = true
-	if s.spectatorLockPending {
-		host.CenterLockedPointer()
-		s.pointerX, s.pointerY = float32(canvasW)/2, float32(canvasH)/2
-		s.pointerSeen, s.spectatorLockPending = false, false
-	}
+	when(s.spectatorLockPending, func() {
+		do(func() { host.CenterLockedPointer() }, func() {
+			s.pointerX, s.pointerY, s.pointerSeen, s.spectatorLockPending = float32(canvasW)/2, float32(canvasH)/2, false, false
+		})
+	})
 }
 func (s *State) buildViewport(c *ui.Context, tk *theme.Tokens, windowW, windowH int) ui.Element {
 	canvasW, canvasH := canvasSize(windowW, windowH)
 	s.syncSpectatorPointerLock(canvasW, canvasH, windowW, windowH)
-	moving := false
-	when(s.Camera.Spectator, func() { moving = s.spectatorTick(c) })
-	when(s.hasGeometry() && canvasW >= 8 && canvasH >= 8, func() { s.ensureFrame(canvasW, canvasH) })
-	when(s.Camera.Spectator && s.frameValid && canvasW >= 8 && canvasH >= 8, func() { s.updateHover(float32(canvasW)/2, float32(canvasH)/2) })
-	when(moving, c.AnimationFrame)
+	moving := s.Camera.Spectator && s.spectatorTick(c)
+	mount(when(s.hasGeometry() && canvasW >= 8 && canvasH >= 8, func() { s.ensureFrame(canvasW, canvasH) }), when(s.Camera.Spectator && s.frameValid && canvasW >= 8 && canvasH >= 8, func() { s.updateHover(float32(canvasW)/2, float32(canvasH)/2) }), when(moving, c.AnimationFrame))
 	cardCol := ui.Column(c).Grow(1).Basis(0).MinWidth(0).Radius(13).Background(cardBg(tk)).Border(1, cardBorder(tk)).Clip()
 	cardCol.Children(func() {
 		s.viewportToolbar(c, tk)
-		dividerLine(c, tk)
-		s.viewportCanvas(c, tk, canvasW, canvasH)
-		s.viewportStatus(c, tk)
+		mount(dividerLine(c, tk), do(func() { s.viewportCanvas(c, tk, canvasW, canvasH) }, func() { s.viewportStatus(c, tk) }))
 	})
 	return cardCol
 }
 func (s *State) viewportToolbar(c *ui.Context, tk *theme.Tokens) {
 	ui.Row(c).Height(centerToolbarH).Shrink(0).Padding(0, 12).Gap(4).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, lucide.Cuboid()).FontSize(15).TextColor(tk.TextSecondary).Shrink(0)
-		ui.Text(c, "3D 视口").FontSize(12.5).FontWeight(600).TextColor(tk.Text).SingleLine()
-		ui.Box(c).Width(6)
-		verticalDivider(c, tk)
+		mount(ui.Icon(c, lucide.Cuboid()).FontSize(15).TextColor(tk.TextSecondary).Shrink(0), ui.Text(c, "3D 视口").FontSize(12.5).FontWeight(600).TextColor(tk.Text).SingleLine(), ui.Box(c).Width(6), verticalDivider(c, tk))
 		actionButton(c, lucide.RotateCcw(), action.ActionIconProps{Size: theme.Small, Title: "重置视角"}, false, s.resetCamera)
 		actionButton(c, lucide.ScanEye(), action.ActionIconProps{Size: theme.Small, Title: "俯视图"}, false, s.topView)
 		actionButton(c, lucide.Glasses(), action.ActionIconProps{Size: theme.Small, Title: choose(s.Camera.Spectator, "退出旁观模式", "旁观模式"), Active: s.Camera.Spectator}, !s.hasGeometry(), s.toggleSpectator)
@@ -83,23 +67,19 @@ func (s *State) viewportToolbar(c *ui.Context, tk *theme.Tokens) {
 		actionButton(c, lucide.ZoomOut(), action.ActionIconProps{Size: theme.Small, Title: choose(s.Camera.Spectator, "减速", "缩小")}, false, func() { s.zoomBy(0.8) })
 		ui.Spacer(c).Grow(1)
 		when(s.scene != nil && s.scene.Truncated, func() {
-			pill(c, "方块过多，已简化显示", ui.RGBA(255, 180, 0, 0.16), tk.Warning)
-			ui.Box(c).Width(4)
+			mount(pill(c, "方块过多，已简化显示", ui.RGBA(255, 180, 0, 0.16), tk.Warning), ui.Box(c).Width(4))
 		})
 		y := s.layerWorldY()
 		label := choose(s.LayerMode == LayerSingle, fmt.Sprintf("单层 Y = %d", y), choose(s.LayerMode == LayerBelow, fmt.Sprintf("≤ Y = %d", y), choose(s.LayerMode == LayerAbove, fmt.Sprintf("≥ Y = %d", y), "全部图层")))
 		ui.Row(c).Padding(4, 9).Radius(999).Background(subtleFill(tk)).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, lucide.Layers()).FontSize(12).TextColor(tk.TextSecondary)
-			ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(tk.TextSecondary).SingleLine()
+			mount(ui.Icon(c, lucide.Layers()).FontSize(12).TextColor(tk.TextSecondary), ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(tk.TextSecondary).SingleLine())
 		})
 	})
 }
 func (s *State) viewportCanvas(c *ui.Context, tk *theme.Tokens, canvasW, canvasH int) {
 	cursor := choose(s.hasGeometry(), choose(s.Camera.Spectator, ui.CursorNone, choose(s.dragActive && (s.dragMode == dragOrbit || s.dragMode == dragPan), ui.CursorGrabbing, choose(s.App.Tool == editor.ToolSelect, ui.CursorGrab, ui.CursorCrosshair))), ui.CursorDefault)
 	canvas := ui.Column(c).Grow(1).Basis(0).MinHeight(120).Clip().AlignItems(ui.Center).Justify(ui.Center).Cursor(cursor)
-	when(s.Camera.Spectator, func() { canvas = canvas.Focusable() })
-	when(s.Camera.Spectator && s.spectatorFocusPending, func() { canvas = canvas.Focus(); s.spectatorFocusPending = false })
-	when(s.Camera.Spectator && !s.dragActive && !canvas.Hovered(), func() { s.pointerSeen = false })
+	mount(when(s.Camera.Spectator, func() { canvas = canvas.Focusable() }), when(s.Camera.Spectator && s.spectatorFocusPending, func() { canvas = canvas.Focus(); s.spectatorFocusPending = false }), when(s.Camera.Spectator && !s.dragActive && !canvas.Hovered(), func() { s.pointerSeen = false }))
 	canvas.Draw(func(p *ui.Painter, r ui.Rect) { s.paintViewport(c, tk, p, r) })
 	canvas.HandleInput(func(ev ui.InputEvent) bool { return s.handleViewportInput(ev, float32(canvasW), float32(canvasH)) })
 	canvas.Children(func() {
@@ -108,16 +88,13 @@ func (s *State) viewportCanvas(c *ui.Context, tk *theme.Tokens, canvasW, canvasH
 			return
 		}
 		if !s.hasGeometry() {
-			ui.Icon(c, lucide.TriangleAlert()).FontSize(28).TextColor(tk.Warning)
-			ui.Text(c, "投影中没有可显示的方块").FontSize(15).FontWeight(600).TextColor(tk.Text)
-			ui.Text(c, "请检查解析提示或重新导入文件").FontSize(12).TextColor(tk.TextTertiary)
+			mount(ui.Icon(c, lucide.TriangleAlert()).FontSize(28).TextColor(tk.Warning), ui.Text(c, "投影中没有可显示的方块").FontSize(15).FontWeight(600).TextColor(tk.Text), ui.Text(c, "请检查解析提示或重新导入文件").FontSize(12).TextColor(tk.TextTertiary))
 			return
 		}
 		hint := choose(s.Camera.Spectator, "旁观 · 鼠标已被限制在视口内 · WASD 移动 · 空格/Shift 升降 · V 退出", "拖动旋转 · 滚轮缩放 · 右键吸取 · Shift 平移")
 		hintIcon := choose(s.Camera.Spectator, lucide.Glasses, lucide.MousePointer2)
 		ui.Row(c).Absolute().Top(10).Left(12).IgnoreInput(true).Padding(4, 9).Radius(999).Background(subtleFill(tk)).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, hintIcon()).FontSize(12).TextColor(tk.TextTertiary)
-			ui.Text(c, hint).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
+			mount(ui.Icon(c, hintIcon()).FontSize(12).TextColor(tk.TextTertiary), ui.Text(c, hint).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine())
 		})
 	})
 }
@@ -131,8 +108,7 @@ func (s *State) emptyState(c *ui.Context, tk *theme.Tokens) {
 				ui.Row(c).Padding(3, 9).Radius(999).Background(subtleFill(tk)).Children(func() { ui.Text(c, f).FontSize(11).FontWeight(550).TextColor(tk.TextSecondary).SingleLine() })
 			}
 		})
-		when(iconTextButton(c, lucide.FolderOpen(), "打开投影文件", action.Primary, theme.Middle).Clicked(), s.OpenViaHost)
-		ui.Text(c, "支持导入与导出以上四种格式").FontSize(11).TextColor(tk.TextTertiary)
+		mount(when(iconTextButton(c, lucide.FolderOpen(), "打开投影文件", action.Primary, theme.Middle).Clicked(), s.OpenViaHost), ui.Text(c, "支持导入与导出以上四种格式").FontSize(11).TextColor(tk.TextTertiary))
 	})
 }
 func (s *State) viewportStatus(c *ui.Context, tk *theme.Tokens) {
@@ -148,36 +124,33 @@ func (s *State) viewportStatus(c *ui.Context, tk *theme.Tokens) {
 			ui.Text(c, "尚未打开投影文件").FontSize(11.5).TextColor(tk.TextTertiary).SingleLine()
 		}
 		ui.Spacer(c).Grow(1)
-		if s.hasGeometry() {
-			if s.Camera.Spectator {
-				ex, ey, ez := s.Camera.EyePosition()
-				ui.Text(c, fmt.Sprintf("速度 %.0f 格/秒", s.spectatorSpeedValue())).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
-				ui.Box(c).Size(3, 3).Radius(2).Background(tk.TextQuaternary)
-				ui.Text(c, fmt.Sprintf("(%.1f, %.1f, %.1f)", ex, ey, ez)).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
-			} else {
-				ui.Text(c, fmt.Sprintf("缩放 %d%%", int(math.Round(s.Camera.Zoom*100)))).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
-				ui.Box(c).Size(3, 3).Radius(2).Background(tk.TextQuaternary)
-				when(s.scene != nil, func() {
-					ui.Text(c, fmt.Sprintf("%s 个可见方块", formatCount(int64(len(s.scene.Voxels))))).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
-				})
-			}
+		if !s.hasGeometry() {
+			return
+		}
+		dot := func() { ui.Box(c).Size(3, 3).Radius(2).Background(tk.TextQuaternary) }
+		if s.Camera.Spectator {
+			ex, ey, ez := s.Camera.EyePosition()
+			ui.Text(c, fmt.Sprintf("速度 %.0f 格/秒", s.spectatorSpeedValue())).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+			dot()
+			ui.Text(c, fmt.Sprintf("(%.1f, %.1f, %.1f)", ex, ey, ez)).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+		} else {
+			ui.Text(c, fmt.Sprintf("缩放 %d%%", int(math.Round(s.Camera.Zoom*100)))).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+			dot()
+			when(s.scene != nil, func() {
+				ui.Text(c, fmt.Sprintf("%s 个可见方块", formatCount(int64(len(s.scene.Voxels))))).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+			})
 		}
 	})
 }
 func (s *State) paintViewport(c *ui.Context, tk *theme.Tokens, p *ui.Painter, r ui.Rect) {
 	p.FillGradient(r, ui.LinearGradient{From: viewportTop(tk), To: viewportBottom(tk), Angle: 180}, 0)
 	glow := choose(tk.Dark, ui.RGBA(110, 145, 255, 0.12), ui.RGBA(96, 128, 255, 0.10))
-	p.FillRadialGradient(r, ui.RadialGradient{
-		Stops: []ui.GradientStop{{Color: glow, At: 0}, {Color: ui.RGBA(0, 0, 0, 0), At: 1}}, Center: ui.Point{X: 0.5, Y: 0.28}, Radius: r.W * 0.72,
-	}, 0)
+	p.FillRadialGradient(r, ui.RadialGradient{Stops: []ui.GradientStop{{Color: glow, At: 0}, {Color: ui.RGBA(0, 0, 0, 0), At: 1}}, Center: ui.Point{X: 0.5, Y: 0.28}, Radius: r.W * 0.72}, 0)
 	if !s.hasGeometry() || !s.frameValid {
 		return
 	}
 	proj := s.frame.Projection
-	p.Clip(r, 0, func() {
-		s.drawScene(p, r, proj)
-		s.drawEntityMarkers(p, r, proj, tk)
-	})
+	p.Clip(r, 0, func() { s.drawScene(p, r, proj); s.drawEntityMarkers(p, r, proj, tk) })
 	accent := brandColor(tk)
 	projPoint := func(x, y float64) (float32, float32) { return r.X + float32(x), r.Y + float32(y) }
 	fillLoop := func(loop [][2]float64, fill, stroke ui.Color, width float32) {
@@ -187,12 +160,14 @@ func (s *State) paintViewport(c *ui.Context, tk *theme.Tokens, p *ui.Painter, r 
 		path := &ui.Path{}
 		for i, pt := range loop {
 			x, y := projPoint(pt[0], pt[1])
-			when(i == 0, func() { path.MoveTo(x, y) })
-			when(i != 0, func() { path.LineTo(x, y) })
+			if i == 0 {
+				path.MoveTo(x, y)
+			} else {
+				path.LineTo(x, y)
+			}
 		}
 		path.Close()
-		when(fill.A > 0, func() { p.FillPath(path, fill) })
-		when(stroke.A > 0, func() { p.StrokePath(path, width, stroke) })
+		mount(when(fill.A > 0, func() { p.FillPath(path, fill) }), when(stroke.A > 0, func() { p.StrokePath(path, width, stroke) }))
 	}
 	strokeLoops := func(loops [][][2]float64, width float32, col ui.Color) {
 		for _, loop := range loops {
@@ -204,24 +179,22 @@ func (s *State) paintViewport(c *ui.Context, tk *theme.Tokens, p *ui.Painter, r 
 			p.StrokePolyline(pts, width, col)
 		}
 	}
-	if s.Hover != nil {
-		hover := s.Hover
-		if s.App.Tool == editor.ToolPlace && hover.Face != (model.Vec3{}) {
-			if quad, ok := proj.FaceQuadDIP(hover.World.X, hover.World.Y, hover.World.Z, hover.Face); ok {
-				fillLoop(append(quad, quad[0]), accent.Alpha(0.10), accent.Alpha(0.55), 1.4)
-			}
-			target := hover.World.Add(hover.Face)
+	if h := s.Hover; h != nil {
+		isPlace := s.App.Tool == editor.ToolPlace && h.Face != (model.Vec3{})
+		quad, ok := proj.FaceQuadDIP(h.World.X, h.World.Y, h.World.Z, h.Face)
+		if ok {
+			fillLoop(append(quad, quad[0]), accent.Alpha(choose[float32](isPlace, 0.10, 0.16)), accent.Alpha(choose[float32](isPlace, 0.55, 0.9)), choose[float32](isPlace, 1.4, 1.5))
+		} else if !isPlace {
+			strokeLoops(proj.WireCubeDIP(h.World.X, h.World.Y, h.World.Z), 1.5, accent.Alpha(0.75))
+		}
+		if isPlace {
+			target := h.World.Add(h.Face)
 			strokeLoops(proj.WireCubeDIP(target.X, target.Y, target.Z), 1.6, accent.Alpha(0.85))
-		} else if quad, ok := proj.FaceQuadDIP(hover.World.X, hover.World.Y, hover.World.Z, hover.Face); ok {
-			fillLoop(append(quad, quad[0]), accent.Alpha(0.16), accent.Alpha(0.9), 1.5)
-		} else {
-			strokeLoops(proj.WireCubeDIP(hover.World.X, hover.World.Y, hover.World.Z), 1.5, accent.Alpha(0.75))
 		}
 	}
 	if sel := s.App.Selected; sel != nil {
 		loops := proj.WireCubeDIP(sel.World.X, sel.World.Y, sel.World.Z)
-		strokeLoops(loops, 4.5, accent.Alpha(0.22))
-		strokeLoops(loops, 2.0, accent.Alpha(0.98))
+		do(func() { strokeLoops(loops, 4.5, accent.Alpha(0.22)) }, func() { strokeLoops(loops, 2.0, accent.Alpha(0.98)) })
 	}
 	s.paintAxisGizmo(p, r, proj, tk)
 	when(s.Camera.Spectator, func() { paintCrosshair(p, r) })
@@ -229,10 +202,7 @@ func (s *State) paintViewport(c *ui.Context, tk *theme.Tokens, p *ui.Painter, r 
 func paintCrosshair(p *ui.Painter, r ui.Rect) {
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
 	dark, light := ui.RGBA(0, 0, 0, 0.55), ui.RGBA(255, 255, 255, 0.95)
-	p.Fill(ui.Rect{X: cx - 8, Y: cy - 1.5, W: 16, H: 3}, dark, 1.5)
-	p.Fill(ui.Rect{X: cx - 1.5, Y: cy - 8, W: 3, H: 16}, dark, 1.5)
-	p.Fill(ui.Rect{X: cx - 7, Y: cy - 0.75, W: 14, H: 1.5}, light, 0.75)
-	p.Fill(ui.Rect{X: cx - 0.75, Y: cy - 7, W: 1.5, H: 14}, light, 0.75)
+	do(func() { p.Fill(ui.Rect{X: cx - 8, Y: cy - 1.5, W: 16, H: 3}, dark, 1.5) }, func() { p.Fill(ui.Rect{X: cx - 1.5, Y: cy - 8, W: 3, H: 16}, dark, 1.5) }, func() { p.Fill(ui.Rect{X: cx - 7, Y: cy - 0.75, W: 14, H: 1.5}, light, 0.75) }, func() { p.Fill(ui.Rect{X: cx - 0.75, Y: cy - 7, W: 1.5, H: 14}, light, 0.75) })
 }
 func (s *State) paintAxisGizmo(p *ui.Painter, r ui.Rect, proj render.Projection, tk *theme.Tokens) {
 	ox, oy := r.X+44, r.Y+r.H-40
@@ -245,8 +215,7 @@ func (s *State) paintAxisGizmo(p *ui.Painter, r ui.Rect, proj render.Projection,
 		dx, dy := proj.AxisDIP(ax.axis)
 		ex, ey := ox+float32(dx)*22, oy+float32(dy)*22
 		col := choose(tk.Dark, ax.col.Alpha(0.95), ax.col)
-		p.StrokePolyline([][2]float32{{ox, oy}, {ex, ey}}, 2.2, col)
-		p.Text(ex+float32(dx)*9-3, ey+float32(dy)*9+3, ax.label, 10, col)
+		do(func() { p.StrokePolyline([][2]float32{{ox, oy}, {ex, ey}}, 2.2, col) }, func() { p.Text(ex+float32(dx)*9-3, ey+float32(dy)*9+3, ax.label, 10, col) })
 	}
 	p.Fill(ui.Rect{X: ox - 2.5, Y: oy - 2.5, W: 5, H: 5}, tk.TextSecondary, 2.5)
 }
@@ -265,8 +234,9 @@ func (s *State) handleViewportInput(ev ui.InputEvent, w, h float32) bool {
 	case ui.InputPointerMove:
 		if s.Camera.Spectator {
 			dx, dy := choose(s.pointerSeen, ev.X-s.pointerX, 0), choose(s.pointerSeen, ev.Y-s.pointerY, 0)
-			s.pointerX, s.pointerY, s.pointerSeen = ev.X, ev.Y, true
-			s.pressMoved = s.pressMoved || (s.dragActive && absF32(ev.X-s.pressX)+absF32(ev.Y-s.pressY) > 5)
+			do(func() { s.pointerX, s.pointerY, s.pointerSeen = ev.X, ev.Y, true }, func() {
+				s.pressMoved = s.pressMoved || (s.dragActive && absF32(ev.X-s.pressX)+absF32(ev.Y-s.pressY) > 5)
+			})
 			when(dx != 0 || dy != 0, func() { s.spectatorLook(float64(dx), float64(dy)) })
 			if host, ok := s.Host.(PointerLockHost); ok && s.pointerLocked {
 				margin := min(float32(48), w*0.2, h*0.2)
@@ -278,16 +248,14 @@ func (s *State) handleViewportInput(ev ui.InputEvent, w, h float32) bool {
 			dx, dy := ev.X-s.lastX, ev.Y-s.lastY
 			s.lastX, s.lastY = ev.X, ev.Y
 			if !s.pressMoved && absF32(ev.X-s.pressX)+absF32(ev.Y-s.pressY) > 5 {
-				s.pressMoved = true
-				s.dragMode = choose(s.dragButton == 1 || s.dragButton == 2 || ev.Mods&ui.Shift != 0, dragPan, dragOrbit)
+				s.pressMoved, s.dragMode = true, choose(s.dragButton == 1 || s.dragButton == 2 || ev.Mods&ui.Shift != 0, dragPan, dragOrbit)
 			}
 			if s.pressMoved {
 				switch s.dragMode {
 				case dragOrbit:
 					s.Camera.Yaw -= float64(dx) * 0.009
 					s.Camera.Pitch += float64(dy) * 0.009
-					s.Camera = s.Camera.Clamp()
-					s.Hover = nil
+					s.Camera, s.Hover = s.Camera.Clamp(), nil
 					s.invalidateCamera()
 				case dragPan:
 					s.panContent(float64(dx), float64(dy))

@@ -13,16 +13,12 @@ func (s *State) sceneBitmap(proj render.Projection) *ui.Bitmap {
 		return nil
 	}
 	if s.scenePix == nil || s.scenePix.Rect.Dx() != w || s.scenePix.Rect.Dy() != h {
-		s.scenePix = image.NewRGBA(image.Rect(0, 0, w, h))
-		s.sceneBm = ui.NewBitmap(s.scenePix).Pixelated()
-		s.sceneDirty = true
-	} else if s.sceneBm == nil {
-		s.sceneBm = ui.NewBitmap(s.scenePix).Pixelated()
+		s.scenePix, s.sceneBm, s.sceneDirty = image.NewRGBA(image.Rect(0, 0, w, h)), nil, true
 	}
+	when(s.sceneBm == nil, func() { s.sceneBm = ui.NewBitmap(s.scenePix).Pixelated() })
 	if s.sceneDirty {
 		s.raster.RenderProjection(s.scenePix, s.scene, proj, render.DefaultRenderOptions())
-		s.sceneBm.Update(s.scenePix)
-		s.sceneDirty = false
+		do(func() { s.sceneBm.Update(s.scenePix) }, func() { s.sceneDirty = false })
 	}
 	return s.sceneBm
 }
@@ -35,8 +31,7 @@ func linearTransform(a, b, c, d float64) (ui.Transform, bool) {
 		return ui.Transform{}, false
 	}
 	a1, a2 := math.Atan2(g, f), math.Atan2(h, e)
-	theta := (a2 - a1) * 0.5 * 180 / math.Pi
-	phi := (a2 + a1) * 0.5 * 180 / math.Pi
+	theta, phi := (a2-a1)*0.5*180/math.Pi, (a2+a1)*0.5*180/math.Pi
 	return ui.Rotation(float32(theta)).Then(ui.Scaling(float32(sx), float32(sy))).Then(ui.Rotation(float32(phi))), true
 }
 func dot3(a, b [3]float64) float64    { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2] }
@@ -46,13 +41,14 @@ func cross3(a, b [3]float64) [3]float64 {
 }
 func scale3(a [3]float64, s float64) [3]float64 { return [3]float64{a[0] * s, a[1] * s, a[2] * s} }
 func eulerXYZ(R [3][3]float64) (ax, ay, az float64) {
-	sb := math.Max(-1, math.Min(1, -R[2][0]))
-	cb := math.Sqrt(R[0][0]*R[0][0] + R[1][0]*R[1][0])
+	sb := clampF(-R[2][0], -1, 1)
+	cb := math.Hypot(R[0][0], R[1][0])
 	ay = math.Atan2(sb, cb)
-	deg := cb <= 1e-7
-	ax = choose(deg, math.Atan2(choose(sb > 0, R[0][1], -R[0][1]), choose(sb > 0, R[0][2], -R[0][2])), math.Atan2(R[2][1], R[2][2]))
-	az = choose(deg, 0, math.Atan2(R[1][0], R[0][0]))
-	return
+	if cb <= 1e-7 {
+		sx := choose(sb > 0, 1.0, -1.0)
+		return math.Atan2(sx*R[0][1], sx*R[0][2]), ay, 0
+	}
+	return math.Atan2(R[2][1], R[2][2]), ay, math.Atan2(R[1][0], R[0][0])
 }
 func camVec(proj render.Projection, v [3]float64) (xc, yc, zc float64) {
 	right, up, dir := proj.Basis()
@@ -69,12 +65,15 @@ func projectiveFace(proj render.Projection, tl, tr, bl [3]float64, localW, local
 	colU, colV := [3]float64{f * ux, -f * uy, -uz}, [3]float64{f * vx, -f * vy, -vz}
 	n := cross3(colU, colV)
 	nlen := math.Sqrt(dot3(n, n))
-	q3, l1 := scale3(n, 1/nlen), math.Sqrt(dot3(colU, colU))
-	q1 := scale3(colU, 1/l1)
+	l1 := math.Sqrt(dot3(colU, colU))
+	if nlen < 1e-12 || l1 < 1e-12 {
+		return ui.Transform{}, false
+	}
+	q3, q1 := scale3(n, 1/nlen), scale3(colU, 1/l1)
 	q2 := cross3(q3, q1)
 	k, s2 := dot3(colV, q1), dot3(colV, q2)
 	lin, ok := linearTransform(l1/localW, k/localH, 0, s2/localH)
-	if nlen < 1e-12 || l1 < 1e-12 || math.Abs(s2) < 1e-12 || !ok {
+	if math.Abs(s2) < 1e-12 || !ok {
 		return ui.Transform{}, false
 	}
 	ax, ay, az := eulerXYZ([3][3]float64{{q1[0], q2[0], q3[0]}, {q1[1], q2[1], q3[1]}, {q1[2], q2[2], q3[2]}})
@@ -107,9 +106,7 @@ func (s *State) signLayout(text string, size float32) *ui.TextLayout {
 	if l, ok := s.signLayouts[key]; ok {
 		return l
 	}
-	if s.signLayouts == nil || len(s.signLayouts) > 4096 {
-		s.signLayouts = map[signLayoutKey]*ui.TextLayout{}
-	}
+	when(s.signLayouts == nil || len(s.signLayouts) > 4096, func() { s.signLayouts = map[signLayoutKey]*ui.TextLayout{} })
 	l := ui.ShapeText(text, ui.Font{Size: float32(key.size) / 4}, 0)
 	s.signLayouts[key] = l
 	return l
@@ -125,38 +122,32 @@ func (s *State) drawSignText(p *ui.Painter, r ui.Rect, proj render.Projection, q
 	var ok bool
 	if proj.Perspective {
 		trn, ok = projectiveFace(proj, q.World[3], q.World[2], q.World[0], w, h, r)
-	} else {
-		var lin ui.Transform
-		if lin, ok = linearTransform(ux/w, vx/h, uy/w, vy/h); ok {
-			trn = lin.Then(ui.Translation(float32(r.X)+float32(tl[0]), float32(r.Y)+float32(tl[1])))
-		}
+	} else if lin, lok := linearTransform(ux/w, vx/h, uy/w, vy/h); lok {
+		trn, ok = lin.Then(ui.Translation(float32(r.X)+float32(tl[0]), float32(r.Y)+float32(tl[1]))), true
 	}
 	if !ok {
 		return
 	}
 	mul, add := choose(q.Text.Glowing, 0.7, 1.0), choose(q.Text.Glowing, 76.5, 0.0)
-	col := ui.RGBA(uint8(float64((q.Text.Color>>16)&0xff)*mul+add), uint8(float64((q.Text.Color>>8)&0xff)*mul+add), uint8(float64(q.Text.Color&0xff)*mul+add), 1)
+	ch := func(shift uint) uint8 { return uint8(float64((q.Text.Color>>shift)&0xff)*mul + add) }
+	col := ui.RGBA(ch(16), ch(8), ch(0), 1)
 	padX := w * 0.06
-	usableW := w - 2*padX
-	slotH := h * 0.23
-	top := h * 0.04
+	usableW, slotH, top := w-2*padX, h*0.23, h*0.04
 	p.Transform(trn, 0, 0, func() {
 		for i, line := range q.Text.Lines {
 			base := s.signLayout(line, 10)
 			if line == "" || base == nil {
 				continue
 			}
-			bw, bh := base.Size()
-			if bw <= 0 || bh <= 0 {
-				continue
+			if bw, bh := base.Size(); bw > 0 && bh > 0 {
+				fs := 10 * math.Min(float64(usableW)/float64(bw), float64(slotH)/float64(bh))
+				layout := s.signLayout(line, float32(math.Round(fs*4)/4))
+				if fs < 0.5 || layout == nil {
+					continue
+				}
+				lw, lh := layout.Size()
+				p.TextLayout(layout, (float32(w)-lw)/2, float32(top+float64(i)*slotH)+(float32(slotH)-lh)/2, col)
 			}
-			fs := 10 * math.Min(float64(usableW)/float64(bw), float64(slotH)/float64(bh))
-			layout := s.signLayout(line, float32(math.Round(fs*4)/4))
-			if fs < 0.5 || layout == nil {
-				continue
-			}
-			lw, lh := layout.Size()
-			p.TextLayout(layout, (float32(w)-lw)/2, float32(top+float64(i)*slotH)+(float32(slotH)-lh)/2, col)
 		}
 	})
 }

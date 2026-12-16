@@ -15,6 +15,7 @@ import (
 	"litecat/internal/model"
 	"litecat/internal/modres"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -31,15 +32,17 @@ var formatMeta = map[model.Format]formatInfo{
 	model.FormatSchematic: {lucide.FileArchive, "MCEdit 经典格式，旧版数字 ID + 元数据（模组方块会退化）"},
 	model.FormatNBT:       {lucide.Boxes, "原版结构方块 .nbt，单包围盒，适合结构方块与数据包"},
 }
+var (
+	layerValues = [4]string{"all", "single", "below", "above"}
+	layerLabels = [4]string{"全部", "单层", "以下", "以上"}
+	layerDescs  = [4]string{"显示全部图层；拖动滑块选择切片高度", "仅显示并拾取当前 Y 层", "显示当前层及下方所有方块", "显示当前层及上方所有方块"}
+)
 
 func View(s *State) func(c *ui.Context) { return func(c *ui.Context) { s.view(c) } }
 func (s *State) view(c *ui.Context) {
-	theme.Apply(c)
-	s.drainVersionEvents()
+	do(func() { theme.Apply(c) }, func() { s.drainVersionEvents() })
 	tk := theme.TokensOf(c)
-	if s.App == nil {
-		s.App = editor.New(nil, "")
-	}
+	when(s.App == nil, func() { s.App = editor.New(nil, "") })
 	winWf, winHf := c.Size()
 	winW, winH := max(int(math.Round(float64(winWf))), 1320), max(int(math.Round(float64(winHf))), 860)
 	s.handleShortcuts(c)
@@ -47,11 +50,7 @@ func (s *State) view(c *ui.Context) {
 	root.Children(func() {
 		s.header(c, tk)
 		bodyH := winH - headerHeight - 2*bodyPad
-		ui.Row(c).Grow(1).Basis(0).MinHeight(0).Padding(bodyPad).Gap(bodyGap).AlignItems(ui.Stretch).Children(func() { s.leftSidebar(c, tk, bodyH); s.buildViewport(c, tk, winW, winH); s.rightSidebar(c, tk, bodyH) })
-		s.flushToasts(c)
-		s.blockEditorModal(c, tk)
-		s.entityEditorModal(c, tk)
-		s.exportModal(c, tk)
+		mount(ui.Row(c).Grow(1).Basis(0).MinHeight(0).Padding(bodyPad).Gap(bodyGap).AlignItems(ui.Stretch).Children(func() { s.leftSidebar(c, tk, bodyH); s.buildViewport(c, tk, winW, winH); s.rightSidebar(c, tk, bodyH) }), do(func() { s.flushToasts(c) }, func() { s.blockEditorModal(c, tk) }, func() { s.entityEditorModal(c, tk) }, func() { s.exportModal(c, tk) }))
 		feedback.ToastHost(c, feedback.ToastHostProps{Placement: feedback.ToastBottomRight})
 	})
 	when(s.needsFrame || s.versionBusy || s.versionFetching, func() { s.needsFrame = false; c.AnimationFrame() })
@@ -61,10 +60,7 @@ func (s *State) handleShortcuts(c *ui.Context) {
 	if !s.hasDoc() {
 		return
 	}
-	when(c.Shortcut(0, ui.KeyV) && !c.ShortcutRepeated(), s.toggleSpectator)
-	when(c.Shortcut(ui.Cmd, ui.KeyZ), s.undo)
-	when(c.Shortcut(ui.Cmd|ui.Shift, ui.KeyZ) || c.Shortcut(ui.Cmd, ui.KeyY), s.redo)
-	when(c.Shortcut(ui.Cmd, ui.KeyS), s.QuickSave)
+	mount(when(c.Shortcut(0, ui.KeyV) && !c.ShortcutRepeated(), s.toggleSpectator), when(c.Shortcut(ui.Cmd, ui.KeyZ), s.undo), when(c.Shortcut(ui.Cmd|ui.Shift, ui.KeyZ) || c.Shortcut(ui.Cmd, ui.KeyY), s.redo), when(c.Shortcut(ui.Cmd, ui.KeyS), s.QuickSave))
 }
 func (s *State) flushToasts(c *ui.Context) {
 	if len(s.Toasts) == 0 {
@@ -83,19 +79,15 @@ func (s *State) header(c *ui.Context, tk *theme.Tokens) {
 		p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, cardBorder(tk), 0)
 	})
 	row.Children(func() {
-		iconImage(c)
-		ui.Box(c).Width(2)
+		do(func() { iconImage(c) }, func() { ui.Box(c).Width(2) })
 		ui.Column(c).Gap(0).Shrink(0).Children(func() {
-			ui.Text(c, "LiteCat").FontSize(17).FontWeight(700).TextColor(tk.Text).SingleLine()
-			ui.Text(c, "Minecraft 投影编辑器").FontSize(10).TextColor(tk.TextTertiary).SingleLine()
+			mount(ui.Text(c, "LiteCat").FontSize(17).FontWeight(700).TextColor(tk.Text).SingleLine(), ui.Text(c, "Minecraft 投影编辑器").FontSize(10).TextColor(tk.TextTertiary).SingleLine())
 		})
 		verticalDivider(c, tk)
 		if s.hasDoc() {
 			name := choose(filepathBase(s.App.Path) != "", filepathBase(s.App.Path), choose(s.App.Doc.Name != "", s.App.Doc.Name, "未命名投影"))
 			fileBox := ui.Row(c).Gap(7).AlignItems(ui.Center).MinWidth(0).Children(func() {
-				ui.Text(c, truncateRunes(name, 34)).FontSize(13).FontWeight(550).TextColor(tk.Text).SingleLine()
-				formatPill(c, tk, s.App.Doc.Format)
-				when(s.App.Dirty, func() { pill(c, "未保存", ui.RGBA(255, 180, 0, 0.16), tk.Warning) })
+				mount(ui.Text(c, truncateRunes(name, 34)).FontSize(13).FontWeight(550).TextColor(tk.Text).SingleLine(), formatPill(c, tk, s.App.Doc.Format), when(s.App.Dirty, func() { pill(c, "未保存", ui.RGBA(255, 180, 0, 0.16), tk.Warning) }))
 			})
 			when(s.App.Path != "", func() { overlay.Tooltip(c, fileBox, s.App.Path, overlay.TooltipProps{}) })
 		} else {
@@ -106,13 +98,10 @@ func (s *State) header(c *ui.Context, tk *theme.Tokens) {
 		actionButton(c, lucide.Redo(), action.ActionIconProps{Size: theme.Small, Title: "重做"}, !s.hasDoc() || !s.App.CanRedo(), s.redo)
 		verticalDivider(c, tk)
 		themeIcon := choose(tk.Dark, lucide.Sun(), lucide.Moon())
-		when(action.ActionIcon(c, themeIcon, action.ActionIconProps{Size: theme.Small, Title: "切换明暗主题"}).Clicked() && s.Host != nil, func() { s.Host.ToggleTheme(!tk.Dark) })
-		ui.Box(c).Width(4)
-		when(iconTextButton(c, lucide.FolderOpen(), "打开", action.Default, theme.Middle).Clicked(), s.OpenViaHost)
+		mount(when(action.ActionIcon(c, themeIcon, action.ActionIconProps{Size: theme.Small, Title: "切换明暗主题"}).Clicked() && s.Host != nil, func() { s.Host.ToggleTheme(!tk.Dark) }), ui.Box(c).Width(4), when(iconTextButton(c, lucide.FolderOpen(), "打开", action.Default, theme.Middle).Clicked(), s.OpenViaHost))
 		exportBtn := iconTextButton(c, lucide.Download(), "导出", action.Primary, theme.Middle).Disabled(!s.hasDoc())
 		when(exportBtn.Clicked() && s.hasDoc(), func() {
-			s.ExportFormat = choose(s.App.Doc.Format != "", s.App.Doc.Format, s.ExportFormat)
-			s.ExportOpen = true
+			do(func() { s.ExportFormat = choose(s.App.Doc.Format != "", s.App.Doc.Format, s.ExportFormat) }, func() { s.ExportOpen = true })
 		})
 	})
 }
@@ -141,102 +130,76 @@ func (s *State) fileCard(c *ui.Context, tk *theme.Tokens) {
 		doc := s.App.Doc
 		size, usage := s.bounds().Size(), doc.PaletteUsage()
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, fmt.Sprintf("%d × %d × %d", size.X, size.Y, size.Z)).FontSize(20).FontWeight(700).TextColor(tk.Text).SingleLine()
-			ui.Spacer(c).Grow(1)
-			formatPill(c, tk, doc.Format)
+			mount(ui.Text(c, fmt.Sprintf("%d × %d × %d", size.X, size.Y, size.Z)).FontSize(20).FontWeight(700).TextColor(tk.Text).SingleLine(), ui.Spacer(c).Grow(1), formatPill(c, tk, doc.Format))
 		})
 		ui.Text(c, "包围盒尺寸（X × Y × Z）").FontSize(10.5).TextColor(tk.TextTertiary).Margin(-2, 0, 0, 0)
 		ui.Row(c).Gap(6).Children(func() {
-			miniStat(c, tk, formatCount(doc.NonAirCount()), "方块")
-			miniStat(c, tk, fmt.Sprintf("%d", len(doc.Regions)), "区域")
-			miniStat(c, tk, fmt.Sprintf("%d", len(usage)), "种类")
-			miniStat(c, tk, fmt.Sprintf("%d", doc.EntityCount()), "实体")
+			mount(miniStat(c, tk, formatCount(doc.NonAirCount()), "方块"), miniStat(c, tk, fmt.Sprintf("%d", len(doc.Regions)), "区域"), miniStat(c, tk, fmt.Sprintf("%d", len(usage)), "种类"), miniStat(c, tk, fmt.Sprintf("%d", doc.EntityCount()), "实体"))
 		})
 		var meta []string
 		ver := choose(doc.Format == model.FormatLitematic && doc.LitematicVersion > 0, fmt.Sprintf("Litematic v%d", doc.LitematicVersion), choose(doc.Format == model.FormatSchem && doc.FormatVersion > 0, fmt.Sprintf("Sponge v%d", doc.FormatVersion), ""))
-		when(ver != "", func() { meta = append(meta, ver) })
-		when(doc.DataVersion > 0, func() { meta = append(meta, "MC "+mcVersionForDataVersion(doc.DataVersion)) })
-		when(doc.Name != "", func() { meta = append(meta, doc.Name) })
+		mount(when(ver != "", func() { meta = append(meta, ver) }), when(doc.DataVersion > 0, func() { meta = append(meta, "MC "+mcVersionForDataVersion(doc.DataVersion)) }), when(doc.Name != "", func() { meta = append(meta, doc.Name) }))
 		when(len(meta) > 0, func() {
 			ui.Text(c, truncateRunes(strings.Join(meta, " · "), 40)).FontSize(11).TextColor(tk.TextSecondary).SingleLine()
 		})
 		when(doc.Author != "", func() {
 			ui.Text(c, "作者  "+truncateRunes(doc.Author, 30)).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
 		})
-		if len(doc.Issues) > 0 {
+		when(len(doc.Issues) > 0, func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(6, 8).Radius(8).Background(ui.RGBA(255, 170, 0, 0.13)).Children(func() {
-				ui.Icon(c, lucide.TriangleAlert()).FontSize(13).TextColor(tk.Warning).Shrink(0)
-				ui.Text(c, fmt.Sprintf("解析提示 %d 条", len(doc.Issues))).FontSize(11.5).FontWeight(550).TextColor(tk.Warning).SingleLine()
+				mount(ui.Icon(c, lucide.TriangleAlert()).FontSize(13).TextColor(tk.Warning).Shrink(0), ui.Text(c, fmt.Sprintf("解析提示 %d 条", len(doc.Issues))).FontSize(11.5).FontWeight(550).TextColor(tk.Warning).SingleLine())
 			})
-		}
+		})
 		s.modResourceLine(c, tk)
 	})
 }
 func (s *State) layerCard(c *ui.Context, tk *theme.Tokens) {
 	card(c, tk, "图层切片", lucide.Layers(), func() {
 		hasGeo := s.hasGeometry()
+		mode := LayerMode(clampInt(int(s.LayerMode), 0, len(layerValues)-1))
+		selected := []string{layerValues[mode]}
+		items := make([]choice.ToggleItem, 0, len(layerValues))
+		for i, v := range layerValues {
+			items = append(items, choice.ToggleItem{Value: v, Label: layerLabels[i], Disabled: !hasGeo})
+		}
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			selected := []string{choose(s.LayerMode == LayerSingle, "single", choose(s.LayerMode == LayerBelow, "below", choose(s.LayerMode == LayerAbove, "above", "all")))}
-			item := func(value, label string) choice.ToggleItem {
-				return choice.ToggleItem{Value: value, Label: label, Disabled: !hasGeo}
-			}
-			choice.ToggleGroup(c, &selected, choice.ToggleGroupProps{
-				Items:   []choice.ToggleItem{item("all", "全部"), item("single", "单层"), item("below", "以下"), item("above", "以上")},
-				Variant: choice.ToggleSegmented,
-				Size:    theme.Small,
-			})
-			when(hasGeo && len(selected) == 1, func() {
-				s.setLayerMode(choose(selected[0] == "single", LayerSingle, choose(selected[0] == "below", LayerBelow, choose(selected[0] == "above", LayerAbove, LayerAll))))
-			})
+			choice.ToggleGroup(c, &selected, choice.ToggleGroupProps{Items: items, Variant: choice.ToggleSegmented, Size: theme.Small})
+			when(hasGeo && len(selected) == 1, func() { s.setLayerMode(LayerMode(slices.Index(layerValues[:], selected[0]))) })
 		})
-		ui.Text(c, choose(!hasGeo, "打开投影后可按层查看与拾取方块", choose(s.LayerMode == LayerSingle, "仅显示并拾取当前 Y 层", choose(s.LayerMode == LayerBelow, "显示当前层及下方所有方块", choose(s.LayerMode == LayerAbove, "显示当前层及上方所有方块", "显示全部图层；拖动滑块选择切片高度"))))).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
+		ui.Text(c, choose(!hasGeo, "打开投影后可按层查看与拾取方块", layerDescs[mode])).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
 		val, maxLayer := float64(s.Layer), choose(hasGeo, float64(max(s.layerCount()-1, 0)), 0.0)
 		ui.Column(c).AlignItems(ui.Stretch).Children(func() { choice.Slider(c, &val, choice.SliderProps{Min: 0, Max: maxLayer, Step: 1, Disabled: !hasGeo}) })
-		if hasGeo {
-			if newLayer := clampInt(int(math.Round(val)), 0, max(s.layerCount()-1, 0)); newLayer != s.Layer {
-				s.Layer = newLayer
-				s.invalidateScene()
-				s.needsFrame = true
-			}
-			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-				pill(c, fmt.Sprintf("Y = %d", s.layerWorldY()), brandSoft(tk), brandColor(tk))
-				ui.Text(c, fmt.Sprintf("第 %d / %d 层", clampInt(s.Layer, 0, max(s.layerCount()-1, 0))+1, s.layerCount())).FontSize(11).TextColor(tk.TextSecondary).SingleLine()
-				ui.Spacer(c).Grow(1)
-				when(s.scene != nil, func() {
-					ui.Text(c, fmt.Sprintf("%d 个方块", len(s.scene.Voxels))).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
-				})
-			})
-		} else {
+		if !hasGeo {
 			ui.Text(c, "打开投影后可按层查看与拾取方块").FontSize(11.5).TextColor(tk.TextTertiary)
+			return
 		}
+		if newLayer := clampInt(int(math.Round(val)), 0, max(s.layerCount()-1, 0)); newLayer != s.Layer {
+			do(func() { s.Layer, s.needsFrame = newLayer, true }, func() { s.invalidateScene() })
+		}
+		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+			mount(pill(c, fmt.Sprintf("Y = %d", s.layerWorldY()), brandSoft(tk), brandColor(tk)), ui.Text(c, fmt.Sprintf("第 %d / %d 层", clampInt(s.Layer, 0, max(s.layerCount()-1, 0))+1, s.layerCount())).FontSize(11).TextColor(tk.TextSecondary).SingleLine(), ui.Spacer(c).Grow(1))
+			when(s.scene != nil, func() {
+				ui.Text(c, fmt.Sprintf("%d 个方块", len(s.scene.Voxels))).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
+			})
+		})
 	})
 }
 func (s *State) paletteCard(c *ui.Context, tk *theme.Tokens) {
-	items := s.refreshPalette()
-	hasModels := modres.VanillaStore() != nil
-	entityTab := s.paletteTab == "entity"
+	items, hasModels, entityTab := s.refreshPalette(), modres.VanillaStore() != nil, s.paletteTab == "entity"
 	col := ui.Column(c).Grow(1).Basis(0).MinHeight(150).Padding(14).Gap(8).Radius(13).Background(cardBg(tk)).Border(1, cardBorder(tk))
 	col.Children(func() {
 		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, lucide.Palette()).FontSize(15).TextColor(tk.TextSecondary).Shrink(0)
-			ui.Text(c, choose(entityTab, "实体列表", "方块列表")).FontSize(13).FontWeight(600).TextColor(tk.Text).SingleLine()
-			ui.Spacer(c).Grow(1)
-			when(hasModels, func() { pill(c, fmt.Sprintf("%d 种", len(items)), subtleFill(tk), tk.TextTertiary) })
+			mount(ui.Icon(c, lucide.Palette()).FontSize(15).TextColor(tk.TextSecondary).Shrink(0), ui.Text(c, choose(entityTab, "实体列表", "方块列表")).FontSize(13).FontWeight(600).TextColor(tk.Text).SingleLine(), ui.Spacer(c).Grow(1), when(hasModels, func() { pill(c, fmt.Sprintf("%d 种", len(items)), subtleFill(tk), tk.TextTertiary) }))
 		})
 		s.versionControls(c, tk)
 		if hasModels {
 			tab := []string{choose(entityTab, "entity", "block")}
 			choice.ToggleGroup(c, &tab, choice.ToggleGroupProps{Items: []choice.ToggleItem{{Value: "block", Label: "方块库"}, {Value: "entity", Label: "实体库"}}, Variant: choice.ToggleSegmented, Size: theme.Small})
-			if len(tab) == 1 && (tab[0] == "entity") != entityTab {
-				s.paletteTab = choose(tab[0] == "entity", "entity", "")
-				s.needsFrame = true
-			}
+			when(len(tab) == 1 && (tab[0] == "entity") != entityTab, func() { s.paletteTab, s.needsFrame = choose(tab[0] == "entity", "entity", ""), true })
 		}
 		if !hasModels {
 			ui.Column(c).Grow(1).Basis(0).AlignItems(ui.Center).Justify(ui.Center).Gap(4).Padding(10, 8).Children(func() {
-				ui.Icon(c, lucide.PackageOpen()).FontSize(20).TextColor(tk.TextTertiary)
-				ui.Text(c, "尚未加载方块模型信息").FontSize(12).FontWeight(550).TextColor(tk.TextSecondary).SingleLine()
-				ui.Text(c, "请选择并下载 Minecraft 版本").FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+				mount(ui.Icon(c, lucide.PackageOpen()).FontSize(20).TextColor(tk.TextTertiary), ui.Text(c, "尚未加载方块模型信息").FontSize(12).FontWeight(550).TextColor(tk.TextSecondary).SingleLine(), ui.Text(c, "请选择并下载 Minecraft 版本").FontSize(11).TextColor(tk.TextTertiary).SingleLine())
 			})
 			return
 		}
@@ -247,8 +210,9 @@ func (s *State) paletteList(c *ui.Context, tk *theme.Tokens, items []paletteItem
 	queryField, placeholder, empty := &s.Query, "搜索方块 ID / 名称…", "没有匹配的方块"
 	active := s.App.ActiveBlock.Name
 	if entity {
-		active = model.CanonicalEntityID(s.ActiveEntity)
-		queryField, placeholder, empty = &s.EntityQuery, "搜索实体 ID / 名称…", "没有匹配的实体"
+		do(func() { active = model.CanonicalEntityID(s.ActiveEntity) }, func() {
+			queryField, placeholder, empty = &s.EntityQuery, "搜索实体 ID / 名称…", "没有匹配的实体"
+		})
 	}
 	ui.Column(c).AlignItems(ui.Stretch).Children(func() {
 		field.SearchBar(c, queryField, field.SearchBarProps{Placeholder: placeholder, Size: theme.Small})
@@ -262,12 +226,9 @@ func (s *State) paletteList(c *ui.Context, tk *theme.Tokens, items []paletteItem
 		}
 	}
 	query := strings.ToLower(strings.TrimSpace(*queryField))
-	filtered := make([]paletteItem, 0, len(items))
-	for _, it := range items {
-		if query == "" || strings.Contains(strings.ToLower(it.ID), query) || strings.Contains(strings.ToLower(it.Label), query) {
-			filtered = append(filtered, it)
-		}
-	}
+	filtered := slices.DeleteFunc(slices.Clone(items), func(it paletteItem) bool {
+		return query != "" && !strings.Contains(strings.ToLower(it.ID), query) && !strings.Contains(strings.ToLower(it.Label), query)
+	})
 	if len(filtered) == 0 {
 		ui.Text(c, empty).FontSize(12).TextColor(tk.TextTertiary)
 		return
@@ -275,27 +236,16 @@ func (s *State) paletteList(c *ui.Context, tk *theme.Tokens, items []paletteItem
 	if query != "" {
 		rank := func(it paletteItem) int {
 			id, label := strings.ToLower(it.ID), strings.ToLower(it.Label)
-			short := id
-			if i := strings.LastIndexByte(short, ':'); i >= 0 {
-				short = short[i+1:]
-			}
-			switch {
-			case id == query || short == query || label == query:
-				return 0
-			case strings.HasPrefix(short, query) || strings.HasPrefix(label, query):
-				return 1
-			default:
-				return 2
-			}
+			short := id[strings.LastIndexByte(id, ':')+1:]
+			return choose(id == query || short == query || label == query, 0, choose(strings.HasPrefix(short, query) || strings.HasPrefix(label, query), 1, 2))
 		}
 		sort.SliceStable(filtered, func(i, j int) bool { return rank(filtered[i]) < rank(filtered[j]) })
 	}
 	const maxRows = 120
-	rows := filtered[:min(len(filtered), maxRows)]
+	rows, prefix := filtered[:min(len(filtered), maxRows)], choose(entity, "entity-palette-", "palette-")
 	scroll := layout.ScrollArea(c, layout.ScrollAreaProps{Direction: layout.Vertical}, func() {
 		ui.Column(c).Gap(2).Children(func() {
 			for i, it := range rows {
-				prefix := choose(entity, "entity-palette-", "palette-")
 				btn := selectRow(c, tk, it.ID, fmt.Sprintf("%s%d-%s", prefix, i, it.ID), it.ID == active)
 				btn.Children(func() {
 					if entity {
@@ -308,9 +258,7 @@ func (s *State) paletteList(c *ui.Context, tk *theme.Tokens, items []paletteItem
 				overlay.Tooltip(c, btn, it.Label+" · "+it.ID, overlay.TooltipProps{})
 				when(btn.Clicked(), func() {
 					if entity {
-						s.ActiveEntity = it.ID
-						s.LastAction = "实体画笔已设为 " + it.Label
-						s.needsFrame = true
+						s.ActiveEntity, s.LastAction, s.needsFrame = it.ID, "实体画笔已设为 "+it.Label, true
 					} else {
 						s.setBrush(it.State)
 					}
@@ -326,10 +274,7 @@ func (s *State) paletteList(c *ui.Context, tk *theme.Tokens, items []paletteItem
 func (s *State) rightSidebar(c *ui.Context, tk *theme.Tokens, bodyH int) {
 	scroll := layout.ScrollArea(c, layout.ScrollAreaProps{Direction: layout.Vertical}, func() {
 		ui.Column(c).Width(rightWidth - 10).Gap(12).Children(func() {
-			when(s.hasDoc() && len(s.App.Doc.Issues) > 0, func() { s.issuesCard(c, tk) })
-			s.toolCard(c, tk)
-			s.selectionCard(c, tk)
-			s.entityCard(c, tk)
+			mount(when(s.hasDoc() && len(s.App.Doc.Issues) > 0, func() { s.issuesCard(c, tk) }), do(func() { s.toolCard(c, tk) }, func() { s.selectionCard(c, tk) }, func() { s.entityCard(c, tk) }))
 		})
 	})
 	scroll.Width(rightWidth).Height(float32(bodyH)).Shrink(0)
@@ -340,8 +285,7 @@ func (s *State) issuesCard(c *ui.Context, tk *theme.Tokens) {
 		limit := min(len(issues), 8)
 		for _, issue := range issues[:limit] {
 			ui.Row(c).Gap(6).AlignItems(ui.Start).Children(func() {
-				ui.Box(c).Size(5, 5).Radius(3).Background(tk.Warning).Margin(4, 0, 0, 0).Shrink(0)
-				ui.Text(c, issue).FontSize(11.5).TextColor(tk.TextSecondary).Grow(1).MaxWidth(240)
+				mount(ui.Box(c).Size(5, 5).Radius(3).Background(tk.Warning).Margin(4, 0, 0, 0).Shrink(0), ui.Text(c, issue).FontSize(11.5).TextColor(tk.TextSecondary).Grow(1).MaxWidth(240))
 			})
 		}
 		when(len(issues) > limit, func() {
@@ -349,6 +293,12 @@ func (s *State) issuesCard(c *ui.Context, tk *theme.Tokens) {
 		})
 	})
 }
+func infoRow(c *ui.Context, tk *theme.Tokens, label, value string, labelW float32) {
+	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+		mount(ui.Text(c, label).FontSize(11).TextColor(tk.TextTertiary).Width(labelW).SingleLine(), ui.Text(c, value).FontSize(11.5).TextColor(tk.TextSecondary).SingleLine())
+	})
+}
+func coordText(v model.Vec3) string { return fmt.Sprintf("(%d, %d, %d)", v.X, v.Y, v.Z) }
 func (s *State) toolCard(c *ui.Context, tk *theme.Tokens) {
 	card(c, tk, "编辑工具", lucide.SlidersHorizontal(), func() {
 		tools := s.App.Tool
@@ -359,27 +309,20 @@ func (s *State) toolCard(c *ui.Context, tk *theme.Tokens) {
 					if idx >= len(toolOrder) {
 						continue
 					}
-					tool := toolOrder[idx]
-					info := toolMeta[tool]
-					variant := choose(tools == tool, action.Primary, action.Default)
-					btn := iconTextButton(c, info.Icon(), info.Label, variant, theme.Middle).Grow(1).Basis(0).PaddingX(6).Gap(4)
-					if btn.Clicked() {
-						s.App.Tool = tool
-						s.Hover = nil
-						s.needsFrame = true
-					}
+					tool, info := toolOrder[idx], toolMeta[toolOrder[idx]]
+					btn := iconTextButton(c, info.Icon(), info.Label, choose(tools == tool, action.Primary, action.Default), theme.Middle).Grow(1).Basis(0).PaddingX(6).Gap(4)
+					when(btn.Clicked(), func() { s.App.Tool, s.Hover, s.needsFrame = tool, nil, true })
 				}
 			})
 		}
 		info := toolMeta[s.App.Tool]
-		ui.Column(c).Padding(8, 9).Radius(9).Background(subtleFill(tk)).Children(func() { ui.Text(c, info.Hint).FontSize(11.5).TextColor(tk.TextSecondary) })
-		dividerLine(c, tk)
-		entity := tools == editor.ToolPlaceEntity
-		active := s.App.ActiveBlock
+		mount(ui.Column(c).Padding(8, 9).Radius(9).Background(subtleFill(tk)).Children(func() { ui.Text(c, info.Hint).FontSize(11.5).TextColor(tk.TextSecondary) }), dividerLine(c, tk))
+		entity, active := tools == editor.ToolPlaceEntity, s.App.ActiveBlock
 		id, title, label, sub := active.Name, "当前画笔", blockDisplayLabel(active), ""
 		if entity {
-			id = model.CanonicalEntityID(s.ActiveEntity)
-			title, label, sub = "当前实体画笔", choose(id != "", entityLabel(id), "未选择（在左侧实体库选择）"), id
+			do(func() { id = model.CanonicalEntityID(s.ActiveEntity) }, func() {
+				title, label, sub = "当前实体画笔", choose(id != "", entityLabel(id), "未选择（在左侧实体库选择）"), id
+			})
 		}
 		brush := ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
 			if entity {
@@ -388,16 +331,11 @@ func (s *State) toolCard(c *ui.Context, tk *theme.Tokens) {
 				textureSwatch(c, tk, active, 26)
 			}
 			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(1).Children(func() {
-				ui.Text(c, title).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
-				ui.Text(c, truncateRunes(label, 34)).FontSize(12.5).FontWeight(600).TextColor(tk.Text).SingleLine()
-				when(entity && id != "", func() { ui.Text(c, truncateRunes(sub, 34)).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine() })
+				mount(ui.Text(c, title).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine(), ui.Text(c, truncateRunes(label, 34)).FontSize(12.5).FontWeight(600).TextColor(tk.Text).SingleLine(), when(entity && id != "", func() { ui.Text(c, truncateRunes(sub, 34)).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine() }))
 			})
 		})
 		tip := blockLabel(active) + " · " + active.String()
-		if entity {
-			tip = choose(id != "", entityLabel(id)+" · "+id, "尚未选择实体画笔")
-		}
-		overlay.Tooltip(c, brush, tip, overlay.TooltipProps{})
+		mount(when(entity, func() { tip = choose(id != "", entityLabel(id)+" · "+id, "尚未选择实体画笔") }), overlay.Tooltip(c, brush, tip, overlay.TooltipProps{}))
 	})
 }
 func (s *State) selectionCard(c *ui.Context, tk *theme.Tokens) {
@@ -411,8 +349,7 @@ func (s *State) selectionCard(c *ui.Context, tk *theme.Tokens) {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			textureSwatch(c, tk, st, 28)
 			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(1).Children(func() {
-				ui.Text(c, truncateRunes(blockLabel(st), 28)).FontSize(14).FontWeight(600).TextColor(tk.Text).SingleLine()
-				ui.Text(c, truncateRunes(st.Name, 34)).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
+				mount(ui.Text(c, truncateRunes(blockLabel(st), 28)).FontSize(14).FontWeight(600).TextColor(tk.Text).SingleLine(), ui.Text(c, truncateRunes(st.Name, 34)).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine())
 			})
 		})
 		if keys := model.SortedKeys(st.Props); len(keys) > 0 {
@@ -420,8 +357,7 @@ func (s *State) selectionCard(c *ui.Context, tk *theme.Tokens) {
 			ui.Column(c).Padding(8, 9).Radius(9).Background(subtleFill(tk)).Gap(4).Children(func() {
 				for _, k := range keys[:limit] {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, k).FontSize(11.5).TextColor(tk.TextTertiary).Width(76).SingleLine()
-						ui.Text(c, truncateRunes(st.Props[k], 22)).FontSize(11.5).TextColor(tk.Text).FontWeight(500).SingleLine()
+						mount(ui.Text(c, k).FontSize(11.5).TextColor(tk.TextTertiary).Width(76).SingleLine(), ui.Text(c, truncateRunes(st.Props[k], 22)).FontSize(11.5).TextColor(tk.Text).FontWeight(500).SingleLine())
 					})
 				}
 				when(len(keys) > limit, func() {
@@ -432,42 +368,26 @@ func (s *State) selectionCard(c *ui.Context, tk *theme.Tokens) {
 		if btn := iconTextButton(c, lucide.SquarePen(), "详细编辑方块信息", action.Default, theme.Middle); btn.Clicked() {
 			s.openBlockEditor()
 		}
-		coordRow := func(label string, v model.Vec3) {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, label).FontSize(11).TextColor(tk.TextTertiary).Width(52).SingleLine()
-				ui.Text(c, fmt.Sprintf("(%d, %d, %d)", v.X, v.Y, v.Z)).FontSize(11.5).TextColor(tk.TextSecondary).SingleLine()
-			})
-		}
-		coordRow("世界坐标", sel.World)
-		n := len(s.App.Doc.Regions)
-		if n > 1 || (sel.Region >= 0 && sel.Region < n && s.App.Doc.Regions[sel.Region].Name != "Schematic" && s.App.Doc.Regions[sel.Region].Name != "Structure") {
-			coordRow("局部坐标", sel.Local)
-			if sel.Region >= 0 && sel.Region < n {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "所属区域").FontSize(11).TextColor(tk.TextTertiary).Width(52).SingleLine()
-					ui.Text(c, truncateRunes(s.App.Doc.Regions[sel.Region].Name, 30)).FontSize(11.5).TextColor(tk.TextSecondary).SingleLine()
-				})
-			}
+		infoRow(c, tk, "世界坐标", coordText(sel.World), 52)
+		regions, n := s.App.Doc.Regions, len(s.App.Doc.Regions)
+		hasLocal := n > 1 || (sel.Region >= 0 && sel.Region < n && regions[sel.Region].Name != "Schematic" && regions[sel.Region].Name != "Structure")
+		if hasLocal {
+			infoRow(c, tk, "局部坐标", coordText(sel.Local), 52)
+			when(sel.Region >= 0 && sel.Region < n, func() { infoRow(c, tk, "所属区域", truncateRunes(regions[sel.Region].Name, 30), 52) })
 		}
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			when(iconTextButton(c, lucide.Pipette(), "设为画笔", action.Default, theme.Middle).Clicked(), func() { s.setBrush(st) })
 			if btn := iconTextButton(c, lucide.Replace(), "替换同类", action.Default, theme.Middle); btn.Clicked() {
 				if n := s.App.ReplaceSelectedWithActive(); n > 0 {
-					s.invalidateScene()
-					s.LastAction = fmt.Sprintf("已把 %d 个同类方块替换为画笔", n)
+					do(func() { s.invalidateScene() }, func() { s.LastAction = fmt.Sprintf("已把 %d 个同类方块替换为画笔", n) })
 				} else {
 					s.LastAction = "没有可替换的同类方块"
 				}
 				s.needsFrame = true
 			}
 			ui.Spacer(c).Grow(1)
-			del := action.ActionIcon(c, lucide.Trash2(), action.ActionIconProps{Size: theme.Small, Title: "删除选中方块", Danger: true})
-			if del.Clicked() {
-				if s.App.EraseAt(sel.Region, sel.Local.X, sel.Local.Y, sel.Local.Z) > 0 {
-					s.App.ClearSelection()
-					s.invalidateScene()
-					s.LastAction = "已擦除方块"
-				}
+			if action.ActionIcon(c, lucide.Trash2(), action.ActionIconProps{Size: theme.Small, Title: "删除选中方块", Danger: true}).Clicked() {
+				when(s.App.EraseAt(sel.Region, sel.Local.X, sel.Local.Y, sel.Local.Z) > 0, func() { s.App.ClearSelection(); s.invalidateScene(); s.LastAction = "已擦除方块" })
 				s.needsFrame = true
 			}
 		})
@@ -488,38 +408,32 @@ func (s *State) exportModal(c *ui.Context, tk *theme.Tokens) {
 				selected := s.ExportFormat == f
 				row := ui.ButtonBase(c).Label(f.Label()).AlignSelf(ui.Stretch).Row().Gap(10).Padding(9, 11).Radius(10).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 				row.Border(1, cardBorder(tk))
-				when(selected, func() { row.Background(brandSoft(tk)).Border(1, brandColor(tk).Alpha(0.6)) })
-				when(!selected && row.Hovered(), func() { row.Background(subtleFill(tk)) })
+				mount(when(selected, func() { row.Background(brandSoft(tk)).Border(1, brandColor(tk).Alpha(0.6)) }), when(!selected && row.Hovered(), func() { row.Background(subtleFill(tk)) }))
 				row.Children(func() {
 					ui.Column(c).Size(34, 34).Radius(9).Background(subtleFill(tk)).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
 						ui.Icon(c, meta.Icon()).FontSize(17).TextColor(choose(selected, brandColor(tk), tk.TextSecondary))
 					})
 					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(1).Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, f.Label()).FontSize(13).FontWeight(600).TextColor(tk.Text).SingleLine()
-							ui.Text(c, f.Ext()).FontSize(11).FontWeight(600).TextColor(brandColor(tk)).SingleLine()
-							ui.Spacer(c).Grow(1)
-							when(selected, func() { ui.Icon(c, lucide.CircleCheck()).FontSize(16).TextColor(brandColor(tk)) })
+							mount(ui.Text(c, f.Label()).FontSize(13).FontWeight(600).TextColor(tk.Text).SingleLine(), ui.Text(c, f.Ext()).FontSize(11).FontWeight(600).TextColor(brandColor(tk)).SingleLine(), ui.Spacer(c).Grow(1), when(selected, func() { ui.Icon(c, lucide.CircleCheck()).FontSize(16).TextColor(brandColor(tk)) }))
 						})
 						ui.Text(c, meta.Desc).FontSize(11.5).TextColor(tk.TextTertiary)
 					})
 				})
-				when(row.Clicked(), func() { s.ExportFormat = f; s.needsFrame = true })
+				when(row.Clicked(), func() { s.ExportFormat, s.needsFrame = f, true })
 			}
 		})
 		size := s.bounds().Size()
 		ui.Column(c).Gap(4).Padding(10, 12).Radius(10).Background(subtleFill(tk)).Children(func() {
-			summaryRow := func(label, value string) {
+			rows := [][2]string{
+				{"目标格式", s.ExportFormat.Label() + "  " + s.ExportFormat.Ext()}, {"包围盒尺寸", fmt.Sprintf("%d × %d × %d", size.X, size.Y, size.Z)},
+				{"非空气方块", formatCount(s.App.Doc.NonAirCount())}, {"区域数量", fmt.Sprintf("%d", len(s.App.Doc.Regions))}, {"实体数量", fmt.Sprintf("%d", s.App.Doc.EntityCount())},
+			}
+			for _, r := range rows {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Text(c, label).FontSize(11.5).TextColor(tk.TextTertiary).Width(96).SingleLine()
-					ui.Text(c, value).FontSize(11.5).TextColor(tk.Text).FontWeight(500).SingleLine()
+					mount(ui.Text(c, r[0]).FontSize(11.5).TextColor(tk.TextTertiary).Width(96).SingleLine(), ui.Text(c, r[1]).FontSize(11.5).TextColor(tk.Text).FontWeight(500).SingleLine())
 				})
 			}
-			summaryRow("目标格式", s.ExportFormat.Label()+"  "+s.ExportFormat.Ext())
-			summaryRow("包围盒尺寸", fmt.Sprintf("%d × %d × %d", size.X, size.Y, size.Z))
-			summaryRow("非空气方块", formatCount(s.App.Doc.NonAirCount()))
-			summaryRow("区域数量", fmt.Sprintf("%d", len(s.App.Doc.Regions)))
-			summaryRow("实体数量", fmt.Sprintf("%d", s.App.Doc.EntityCount()))
 			when(s.ExportFormat != model.FormatLitematic && len(s.App.Doc.Regions) > 1, func() {
 				ui.Text(c, "多区域将合并为一个包围盒，空隙以空气填充。").FontSize(11).TextColor(tk.Warning)
 			})

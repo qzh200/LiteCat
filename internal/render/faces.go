@@ -18,6 +18,21 @@ var cubeFaces = [6]cubeFace{
 	{faceNegZ, vec3{0, 0, -1}, 0.78, [4]vec3{{1, 0, 0}, {0, 0, 0}, {0, 1, 0}, {1, 1, 0}}},
 }
 
+func (p Projection) faceLoop(x, y, z int, f *cubeFace) ([][2]float64, bool) {
+	loop := make([][2]float64, 0, 4)
+	for ci := range 4 {
+		c := f.corners[ci]
+		wx, wy, wz := float64(x)+c[0], float64(y)+c[1], float64(z)+c[2]
+		if p.Perspective {
+			if _, _, zc := p.CameraSpace(wx, wy, wz); zc <= 0.02 {
+				return nil, false
+			}
+		}
+		dx, dy := p.ProjectDIP(wx, wy, wz)
+		loop = append(loop, [2]float64{dx, dy})
+	}
+	return loop, true
+}
 func (p Projection) WireCubeDIP(x, y, z int) [][][2]float64 {
 	var out [][][2]float64
 	center := vec3{float64(x) + 0.5, float64(y) + 0.5, float64(z) + 0.5}
@@ -27,54 +42,23 @@ func (p Projection) WireCubeDIP(x, y, z int) [][][2]float64 {
 	}
 	for i := range cubeFaces {
 		f := &cubeFaces[i]
-		if p.Perspective {
-			if f.dir.dot(toEye) <= 1e-6 {
-				continue
-			}
-		} else if f.dir.dot(p.Dir) <= 1e-6 {
+		if p.Perspective && f.dir.dot(toEye) <= 1e-6 || !p.Perspective && f.dir.dot(p.Dir) <= 1e-6 {
 			continue
 		}
-		var loop [][2]float64
-		front := true
-		for ci := range 4 {
-			c := f.corners[ci]
-			wx, wy, wz := float64(x)+c[0], float64(y)+c[1], float64(z)+c[2]
-			if p.Perspective {
-				if _, _, zc := p.CameraSpace(wx, wy, wz); zc <= 0.02 {
-					front = false
-					break
-				}
-			}
-			dx, dy := p.ProjectDIP(wx, wy, wz)
-			loop = append(loop, [2]float64{dx, dy})
-		}
-		if !front {
+		loop, ok := p.faceLoop(x, y, z, f)
+		if !ok {
 			continue
 		}
-		loop = append(loop, loop[0])
-		out = append(out, loop)
+		out = append(out, append(loop, loop[0]))
 	}
 	return out
 }
 func (p Projection) FaceQuadDIP(x, y, z int, face model.Vec3) ([][2]float64, bool) {
 	for i := range cubeFaces {
 		f := &cubeFaces[i]
-		if int(f.dir[0]) != face.X || int(f.dir[1]) != face.Y || int(f.dir[2]) != face.Z {
-			continue
+		if int(f.dir[0]) == face.X && int(f.dir[1]) == face.Y && int(f.dir[2]) == face.Z {
+			return p.faceLoop(x, y, z, f)
 		}
-		var loop [][2]float64
-		for ci := range 4 {
-			c := f.corners[ci]
-			wx, wy, wz := float64(x)+c[0], float64(y)+c[1], float64(z)+c[2]
-			if p.Perspective {
-				if _, _, zc := p.CameraSpace(wx, wy, wz); zc <= 0.02 {
-					return nil, false
-				}
-			}
-			dx, dy := p.ProjectDIP(wx, wy, wz)
-			loop = append(loop, [2]float64{dx, dy})
-		}
-		return loop, true
 	}
 	return nil, false
 }

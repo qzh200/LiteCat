@@ -20,10 +20,7 @@ var entityIconCache = map[string]*ui.Bitmap{}
 
 func swatchBox(c *ui.Context, tk *theme.Tokens, bm *ui.Bitmap, size float32) ui.Element {
 	box := ui.Box(c).Size(size, size).Shrink(0).Radius(4).Clip().Background(subtleFill(tk))
-	box.Draw(func(p *ui.Painter, r ui.Rect) {
-		p.Image(bm, r, ui.FillBox)
-		p.Stroke(r, tk.BorderSecondary, 4, 1)
-	})
+	box.Draw(func(p *ui.Painter, r ui.Rect) { p.Image(bm, r, ui.FillBox); p.Stroke(r, tk.BorderSecondary, 4, 1) })
 	return box
 }
 func entitySwatch(c *ui.Context, tk *theme.Tokens, id string, size float32) ui.Element {
@@ -40,21 +37,17 @@ func entitySwatch(c *ui.Context, tk *theme.Tokens, id string, size float32) ui.E
 }
 func selectRow(c *ui.Context, tk *theme.Tokens, label, key string, selected bool) ui.Element {
 	btn := ui.ButtonBase(c).Label(label).Key(key).Row().AlignSelf(ui.Stretch).Gap(8).Padding(5, 7).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-	when(selected, func() { btn.Background(brandSoft(tk)).Border(1, brandColor(tk).Alpha(0.55)) })
-	when(!selected && btn.Hovered(), func() { btn.Background(subtleFill(tk)) })
+	mount(when(selected, func() { btn.Background(brandSoft(tk)).Border(1, brandColor(tk).Alpha(0.55)) }), when(!selected && btn.Hovered(), func() { btn.Background(subtleFill(tk)) }))
 	return btn
 }
 func rowLabels(c *ui.Context, tk *theme.Tokens, title, sub string) {
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(0).Children(func() {
-		ui.Text(c, truncateRunes(title, 22)).FontSize(12.5).FontWeight(550).TextColor(tk.Text).SingleLine()
-		ui.Text(c, truncateRunes(sub, 28)).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
+		mount(ui.Text(c, truncateRunes(title, 22)).FontSize(12.5).FontWeight(550).TextColor(tk.Text).SingleLine(), ui.Text(c, truncateRunes(sub, 28)).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine())
 	})
 }
-
 func actionButton(c *ui.Context, svg *ui.SVG, props action.ActionIconProps, disabled bool, onClick func()) {
 	b := action.ActionIcon(c, svg, props)
-	when(disabled, func() { b = b.Disabled(true) })
-	when(b.Clicked(), onClick)
+	mount(when(disabled, func() { b = b.Disabled(true) }), when(b.Clicked(), onClick))
 }
 func textureSwatch(c *ui.Context, tk *theme.Tokens, st model.BlockState, size float32) ui.Element {
 	if st.IsAir() {
@@ -98,8 +91,7 @@ func card(c *ui.Context, tk *theme.Tokens, title string, icon *ui.SVG, content f
 	if title != "" {
 		col.Children(func() {
 			ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-				when(icon != nil, func() { ui.Icon(c, icon).FontSize(15).TextColor(tk.TextSecondary).Shrink(0) })
-				ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(tk.Text).SingleLine()
+				mount(when(icon != nil, func() { ui.Icon(c, icon).FontSize(15).TextColor(tk.TextSecondary).Shrink(0) }), ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(tk.Text).SingleLine())
 			})
 		})
 	}
@@ -116,16 +108,14 @@ func iconTextButton(c *ui.Context, svg *ui.SVG, label string, variant action.But
 	b := action.StyleButton(c, ui.ButtonBase(c), "", action.ButtonProps{Variant: variant, Size: size})
 	b.Label(label).Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			when(svg != nil, func() { ui.Icon(c, svg).FontSize(14) })
-			ui.Text(c, label).FontSize(13).FontWeight(500)
+			mount(when(svg != nil, func() { ui.Icon(c, svg).FontSize(14) }), ui.Text(c, label).FontSize(13).FontWeight(500))
 		})
 	})
 	return b
 }
 func miniStat(c *ui.Context, tk *theme.Tokens, value, label string) ui.Element {
 	return ui.Column(c).Grow(1).Basis(0).Gap(2).Padding(8, 9).Radius(9).Background(subtleFill(tk)).Children(func() {
-		ui.Text(c, value).FontSize(15).FontWeight(650).TextColor(tk.Text).SingleLine()
-		ui.Text(c, label).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
+		mount(ui.Text(c, value).FontSize(15).FontWeight(650).TextColor(tk.Text).SingleLine(), ui.Text(c, label).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine())
 	})
 }
 func dividerLine(c *ui.Context, tk *theme.Tokens) ui.Element {
@@ -146,15 +136,13 @@ func propsText(st model.BlockState) string {
 	return choose(len(st.Props) == 0, "", stateProps(st, ", "))
 }
 func formatCount(n int64) string {
-	neg := n < 0
-	if neg {
-		n = -n
-	}
+	sign := ""
+	when(n < 0, func() { sign, n = "-", -n })
 	s := strconv.FormatInt(n, 10)
 	for i := len(s) - 3; i > 0; i -= 3 {
 		s = s[:i] + "," + s[i:]
 	}
-	return choose(neg, "-"+s, s)
+	return sign + s
 }
 func truncateRunes(s string, limit int) string {
 	r := []rune(s)

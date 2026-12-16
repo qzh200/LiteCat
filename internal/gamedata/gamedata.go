@@ -1,5 +1,4 @@
-// Package gamedata downloads Minecraft client block assets (blockstates,
-// models, textures and language files) into per-version folders at runtime.
+// Package gamedata downloads Minecraft client block assets into per-version folders.
 package gamedata
 
 import (
@@ -13,7 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,16 +21,11 @@ import (
 )
 
 const (
-	parallelDownloadStartWorkers = 8
-	parallelDownloadMaxWorkers   = 16
-	parallelDownloadChunk        = 1 << 20
-	parallelMinSize              = 256 << 10
-	downloadMaxAttempts          = 4
-	adaptiveInterval             = time.Second
-	adaptiveImproveRatio         = 1.05
-	adaptiveDropRatio            = 0.6
-	adaptiveProbeCooldown        = 8
-	adaptiveErrorCooldown        = 4
+	parallelDownloadStartWorkers, parallelDownloadMaxWorkers  = 8, 16
+	parallelDownloadChunk                                     = 1 << 20
+	parallelMinSize, downloadMaxAttempts                      = 256 << 10, 4
+	adaptiveInterval, adaptiveImproveRatio, adaptiveDropRatio = time.Second, 1.05, 0.6
+	adaptiveProbeCooldown, adaptiveErrorCooldown              = 8, 4
 )
 
 type Source string
@@ -54,7 +48,6 @@ type VersionInfo struct {
 	URL         string `json:"url"`
 	ReleaseTime string `json:"releaseTime"`
 }
-
 type Progress struct {
 	Phase       string
 	Done, Total int64
@@ -64,11 +57,7 @@ func (p Progress) Percent() int {
 	if p.Total <= 0 || p.Done <= 0 {
 		return 0
 	}
-	v := int(p.Done * 100 / p.Total)
-	if v > 100 {
-		v = 100
-	}
-	return v
+	return min(int(p.Done*100/p.Total), 100)
 }
 
 type Manager struct {
@@ -95,51 +84,44 @@ func DefaultDir() string {
 	}
 	return "versions"
 }
-
 func NewManager(dir string) *Manager {
 	if strings.TrimSpace(dir) == "" {
 		dir = DefaultDir()
 	}
-	return &Manager{
-		Dir:                 dir,
-		HTTP:                &http.Client{Timeout: 10 * time.Minute},
-		MirrorBase:          defaultMirrorBase,
-		OfficialManifestURL: defaultOfficialBase,
-	}
+	return &Manager{Dir: dir, HTTP: &http.Client{Timeout: 10 * time.Minute}, MirrorBase: defaultMirrorBase, OfficialManifestURL: defaultOfficialBase}
 }
-
 func (m *Manager) client() *http.Client {
 	if m.HTTP != nil {
 		return m.HTTP
 	}
 	return http.DefaultClient
 }
-
+func (m *Manager) doGet(ctx context.Context, rawURL string, headers ...string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "LiteCat")
+	for i := 0; i+1 < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+	return m.client().Do(req)
+}
+func wrapDownload(label string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s下载客户端: %w", label, err)
+}
 func validVersionID(id string) bool {
-	if id == "" || id == "." || id == ".." || len(id) > 128 {
-		return false
-	}
-	for _, r := range id {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-		case r == '.' || r == '_' || r == '-' || r == '+':
-		default:
-			return false
-		}
-	}
-	return true
+	return id != "" && id != "." && id != ".." && len(id) <= 128 &&
+		strings.Trim(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-+") == ""
 }
-
 func (m *Manager) VersionDir(id string) string { return filepath.Join(m.Dir, id) }
-
+func isDir(path string) bool                   { st, err := os.Stat(path); return err == nil && st.IsDir() }
 func (m *Manager) IsInstalled(id string) bool {
-	if m == nil || !validVersionID(id) {
-		return false
-	}
-	st, err := os.Stat(filepath.Join(m.Dir, id, "assets", "minecraft", "blockstates"))
-	return err == nil && st.IsDir()
+	return m != nil && validVersionID(id) && isDir(filepath.Join(m.Dir, id, "assets", "minecraft", "blockstates"))
 }
-
 func (m *Manager) Installed() []string {
 	if m == nil {
 		return nil
@@ -154,27 +136,22 @@ func (m *Manager) Installed() []string {
 			out = append(out, e.Name())
 		}
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
-
 func (m *Manager) currentPath() string { return filepath.Join(m.Dir, "current.txt") }
-
 func (m *Manager) Current() string {
 	if m == nil {
 		return ""
 	}
-	data, err := os.ReadFile(m.currentPath())
-	if err != nil {
-		return ""
+	if data, err := os.ReadFile(m.currentPath()); err == nil {
+		id := strings.TrimSpace(string(data))
+		if m.IsInstalled(id) {
+			return id
+		}
 	}
-	id := strings.TrimSpace(string(data))
-	if !m.IsInstalled(id) {
-		return ""
-	}
-	return id
+	return ""
 }
-
 func (m *Manager) SetCurrent(id string) error {
 	if m == nil {
 		return errors.New("版本管理器为空")
@@ -193,7 +170,6 @@ func (m *Manager) SetCurrent(id string) error {
 	}
 	return os.WriteFile(m.currentPath(), []byte(id+"\n"), 0o644)
 }
-
 func (m *Manager) manifestURL(source Source) (string, error) {
 	if source == SourceOfficial {
 		if strings.TrimSpace(m.OfficialManifestURL) == "" {
@@ -206,18 +182,11 @@ func (m *Manager) manifestURL(source Source) (string, error) {
 	}
 	return strings.TrimRight(m.MirrorBase, "/") + "/mc/game/version_manifest_v2.json", nil
 }
-
 func (m *Manager) manifestCachePath(source Source) string {
 	return filepath.Join(m.Dir, "manifest-"+string(source)+".json")
 }
-
 func (m *Manager) getBytes(ctx context.Context, rawURL string, limit int64) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "LiteCat")
-	resp, err := m.client().Do(req)
+	resp, err := m.doGet(ctx, rawURL)
 	if err != nil {
 		return nil, err
 	}
@@ -234,11 +203,8 @@ func (m *Manager) getBytes(ctx context.Context, rawURL string, limit int64) ([]b
 	}
 	return data, nil
 }
-
 func parseManifest(data []byte) ([]VersionInfo, error) {
-	var mf struct {
-		Versions []VersionInfo `json:"versions"`
-	}
+	var mf struct{ Versions []VersionInfo }
 	if err := json.Unmarshal(data, &mf); err != nil {
 		return nil, fmt.Errorf("解析版本列表失败: %w", err)
 	}
@@ -247,7 +213,6 @@ func parseManifest(data []byte) ([]VersionInfo, error) {
 	}
 	return mf.Versions, nil
 }
-
 func (m *Manager) FetchManifest(ctx context.Context, source Source) ([]VersionInfo, error) {
 	rawURL, err := m.manifestURL(source)
 	if err != nil {
@@ -285,7 +250,6 @@ func (m *Manager) Manifest(ctx context.Context) ([]VersionInfo, Source, error) {
 	}
 	return nil, SourceMirror, fmt.Errorf("无法获取版本列表：%s", strings.Join(errs, "；"))
 }
-
 func (m *Manager) clientURL(ctx context.Context, id string, source Source) (string, error) {
 	switch source {
 	case SourceOfficial:
@@ -293,26 +257,16 @@ func (m *Manager) clientURL(ctx context.Context, id string, source Source) (stri
 		if err != nil {
 			return "", err
 		}
-		var versionURL string
-		for _, v := range versions {
-			if v.ID == id {
-				versionURL = v.URL
-				break
-			}
-		}
-		if versionURL == "" {
+		i := slices.IndexFunc(versions, func(v VersionInfo) bool { return v.ID == id })
+		if i < 0 || versions[i].URL == "" {
 			return "", fmt.Errorf("官方版本列表中没有 %s", id)
 		}
-		data, err := m.getBytes(ctx, versionURL, 8<<20)
+		data, err := m.getBytes(ctx, versions[i].URL, 8<<20)
 		if err != nil {
 			return "", fmt.Errorf("版本信息: %w", err)
 		}
 		var vj struct {
-			Downloads struct {
-				Client struct {
-					URL string `json:"url"`
-				} `json:"client"`
-			} `json:"downloads"`
+			Downloads struct{ Client struct{ URL string } }
 		}
 		if err := json.Unmarshal(data, &vj); err != nil {
 			return "", fmt.Errorf("解析版本信息失败: %w", err)
@@ -335,26 +289,19 @@ func (m *Manager) clientURL(ctx context.Context, id string, source Source) (stri
 		return "", fmt.Errorf("未知下载源 %q", source)
 	}
 }
-
 func keepAsset(name string) (string, bool) {
-	const prefix = "assets/minecraft/"
-	if !strings.HasPrefix(name, prefix) {
+	rest, ok := strings.CutPrefix(name, "assets/minecraft/")
+	if !ok || strings.Contains(name, "\\") {
 		return "", false
 	}
-	if strings.Contains(name, "\\") {
-		return "", false
-	}
-	rest := strings.TrimPrefix(name, prefix)
 	for _, part := range strings.Split(rest, "/") {
 		if part == "" || part == "." || part == ".." {
 			return "", false
 		}
 	}
 	switch {
-	case strings.HasPrefix(rest, "blockstates/") && strings.HasSuffix(rest, ".json"):
-	case strings.HasPrefix(rest, "models/") && strings.HasSuffix(rest, ".json"):
-	case strings.HasPrefix(rest, "textures/block/") && strings.HasSuffix(rest, ".png"):
-	case strings.HasPrefix(rest, "textures/entity/") && strings.HasSuffix(rest, ".png"):
+	case strings.HasSuffix(rest, ".json") && (strings.HasPrefix(rest, "blockstates/") || strings.HasPrefix(rest, "models/")):
+	case strings.HasSuffix(rest, ".png") && (strings.HasPrefix(rest, "textures/block/") || strings.HasPrefix(rest, "textures/entity/")):
 	case rest == "lang/zh_cn.json" || rest == "lang/en_us.json":
 	default:
 		return "", false
@@ -362,12 +309,7 @@ func keepAsset(name string) (string, bool) {
 	return rest, true
 }
 
-type extractStats struct {
-	Blockstates int
-	Models      int
-	Textures    int
-	Lang        int
-}
+type extractStats struct{ Blockstates, Models, Textures, Lang int }
 
 func extractClient(jarPath, destDir string, progress func(Progress)) (extractStats, error) {
 	var stats extractStats
@@ -376,37 +318,32 @@ func extractClient(jarPath, destDir string, progress func(Progress)) (extractSta
 		return stats, fmt.Errorf("不是有效的 client.jar: %w", err)
 	}
 	defer zr.Close()
-	type entry struct {
-		file *zip.File
-		rel  string
-	}
-	var entries []entry
 	var total int64
+	matched := 0
 	for _, f := range zr.File {
-		if f.FileInfo().IsDir() {
-			continue
+		if _, ok := keepAsset(strings.ReplaceAll(f.Name, "\\", "/")); ok {
+			matched++
+			total += int64(f.UncompressedSize64)
 		}
-		rel, ok := keepAsset(strings.ReplaceAll(f.Name, "\\", "/"))
-		if !ok {
-			continue
-		}
-		entries = append(entries, entry{f, rel})
-		total += int64(f.UncompressedSize64)
 	}
-	if len(entries) == 0 {
+	if matched == 0 {
 		return stats, errors.New("客户端中未找到方块模型数据（仅支持 1.13 及以上版本）")
 	}
 	var done int64
 	const maxEntry = 64 << 20
-	for _, e := range entries {
-		if e.file.UncompressedSize64 > maxEntry {
-			return stats, fmt.Errorf("资源文件过大: %s", e.file.Name)
+	for _, f := range zr.File {
+		rel, ok := keepAsset(strings.ReplaceAll(f.Name, "\\", "/"))
+		if !ok {
+			continue
 		}
-		target := filepath.Join(destDir, "assets", "minecraft", filepath.FromSlash(e.rel))
+		if f.UncompressedSize64 > maxEntry {
+			return stats, fmt.Errorf("资源文件过大: %s", f.Name)
+		}
+		target := filepath.Join(destDir, "assets", "minecraft", filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return stats, err
 		}
-		rc, err := e.file.Open()
+		rc, err := f.Open()
 		if err != nil {
 			return stats, err
 		}
@@ -416,20 +353,20 @@ func extractClient(jarPath, destDir string, progress func(Progress)) (extractSta
 			return stats, err
 		}
 		if int64(len(data)) > maxEntry {
-			return stats, fmt.Errorf("资源文件过大: %s", e.file.Name)
+			return stats, fmt.Errorf("资源文件过大: %s", f.Name)
 		}
 		if err := os.WriteFile(target, data, 0o644); err != nil {
 			return stats, err
 		}
 		done += int64(len(data))
 		switch {
-		case strings.HasPrefix(e.rel, "blockstates/"):
+		case strings.HasPrefix(rel, "blockstates/"):
 			stats.Blockstates++
-		case strings.HasPrefix(e.rel, "models/"):
+		case strings.HasPrefix(rel, "models/"):
 			stats.Models++
-		case strings.HasPrefix(e.rel, "textures/"):
+		case strings.HasPrefix(rel, "textures/"):
 			stats.Textures++
-		case strings.HasPrefix(e.rel, "lang/"):
+		case strings.HasPrefix(rel, "lang/"):
 			stats.Lang++
 		}
 		if progress != nil {
@@ -441,7 +378,6 @@ func extractClient(jarPath, destDir string, progress func(Progress)) (extractSta
 	}
 	return stats, nil
 }
-
 func (m *Manager) Install(ctx context.Context, id string, source Source, progress func(Progress)) error {
 	if !validVersionID(id) {
 		return fmt.Errorf("无效的版本号: %q", id)
@@ -484,31 +420,19 @@ func (m *Manager) Install(ctx context.Context, id string, source Source, progres
 	return nil
 }
 
-// downloadClient downloads the client jar. Large files are fetched with
-// parallel HTTP range workers sharing one preallocated file; servers without
-// range support fall back to a single streaming response.
+// downloadClient downloads the client jar with parallel range workers when supported.
 func (m *Manager) downloadClient(ctx context.Context, rawURL, dest, label string, progress func(Progress)) error {
 	if progress == nil {
 		progress = func(Progress) {}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	resp, err := m.doGet(ctx, rawURL, "Accept-Encoding", "identity", "Range", "bytes=0-0")
 	if err != nil {
-		return err
-	}
-	req.Header.Set("User-Agent", "LiteCat")
-	req.Header.Set("Accept-Encoding", "identity")
-	req.Header.Set("Range", "bytes=0-0")
-	resp, err := m.client().Do(req)
-	if err != nil {
-		return fmt.Errorf("%s下载客户端: %w", label, err)
+		return wrapDownload(label, err)
 	}
 	if resp.StatusCode == http.StatusOK {
 		err := saveStream(resp, dest, progress)
 		resp.Body.Close()
-		if err != nil {
-			return fmt.Errorf("%s下载客户端: %w", label, err)
-		}
-		return nil
+		return wrapDownload(label, err)
 	}
 	if resp.StatusCode != http.StatusPartialContent {
 		resp.Body.Close()
@@ -518,38 +442,21 @@ func (m *Manager) downloadClient(ctx context.Context, rawURL, dest, label string
 	if resp.Request != nil && resp.Request.URL != nil {
 		resolvedURL = resp.Request.URL.String()
 	}
-	total, ok := parseContentRangeTotal(resp.Header.Get("Content-Range"))
+	_, _, total, ok := parseContentRange(resp.Header.Get("Content-Range"))
 	resp.Body.Close()
 	if !ok || total <= parallelMinSize {
-		if err := m.downloadSingle(ctx, rawURL, dest, progress); err != nil {
-			return fmt.Errorf("%s下载客户端: %w", label, err)
+		resp, err := m.doGet(ctx, rawURL, "Accept-Encoding", "identity")
+		if err != nil {
+			return wrapDownload(label, err)
 		}
-		return nil
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("%s下载客户端: HTTP %d", label, resp.StatusCode)
+		}
+		return wrapDownload(label, saveStream(resp, dest, progress))
 	}
-	if err := m.downloadRanges(ctx, rawURL, resolvedURL, dest, total, progress); err != nil {
-		return fmt.Errorf("%s下载客户端: %w", label, err)
-	}
-	return nil
+	return wrapDownload(label, m.downloadRanges(ctx, rawURL, resolvedURL, dest, total, progress))
 }
-
-func (m *Manager) downloadSingle(ctx context.Context, rawURL, dest string, progress func(Progress)) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("User-Agent", "LiteCat")
-	req.Header.Set("Accept-Encoding", "identity")
-	resp, err := m.client().Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	return saveStream(resp, dest, progress)
-}
-
 func saveStream(resp *http.Response, dest string, progress func(Progress)) error {
 	f, err := os.Create(dest)
 	if err != nil {
@@ -568,16 +475,14 @@ func saveStream(resp *http.Response, dest string, progress func(Progress)) error
 			progress(Progress{Phase: "下载客户端", Done: done, Total: resp.ContentLength})
 		}
 		if rerr == io.EOF {
-			break
+			return f.Close()
 		}
 		if rerr != nil {
 			f.Close()
 			return rerr
 		}
 	}
-	return f.Close()
 }
-
 func (m *Manager) downloadRanges(ctx context.Context, rawURL, resolvedURL, dest string, total int64, progress func(Progress)) error {
 	f, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
@@ -587,10 +492,8 @@ func (m *Manager) downloadRanges(ctx context.Context, rawURL, resolvedURL, dest 
 		f.Close()
 		return err
 	}
-	dlCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	var done atomic.Int64
-	var next atomic.Int64
+	dlCtx, cancel := context.WithCancelCause(ctx)
+	var done, next atomic.Int64
 	var progressMu sync.Mutex
 	report := func() {
 		progressMu.Lock()
@@ -598,103 +501,62 @@ func (m *Manager) downloadRanges(ctx context.Context, rawURL, resolvedURL, dest 
 		progressMu.Unlock()
 	}
 	chunks := (total + parallelDownloadChunk - 1) / parallelDownloadChunk
-	maxWorkers, startWorkers := int64(parallelDownloadMaxWorkers), int64(parallelDownloadStartWorkers)
-	if chunks < maxWorkers {
-		maxWorkers = chunks
-	}
-	if startWorkers > maxWorkers {
-		startWorkers = maxWorkers
-	}
-	limiter := newAdaptiveLimiter(int(startWorkers), int(maxWorkers))
-	wakeDone := make(chan struct{})
-	go func() {
-		select {
-		case <-dlCtx.Done():
-			limiter.wakeAll()
-		case <-wakeDone:
-		}
-	}()
-	tickerStop := make(chan struct{})
-	tickerDone := make(chan struct{})
-	go func() {
-		defer close(tickerDone)
-		ticker := time.NewTicker(adaptiveInterval)
-		defer ticker.Stop()
-		lastBytes := int64(0)
-		lastTime := time.Now()
-		for {
-			select {
-			case <-tickerStop:
-				return
-			case now := <-ticker.C:
-				if dlCtx.Err() != nil {
-					return
-				}
-				got := done.Load()
-				elapsed := now.Sub(lastTime).Seconds()
-				delta := got - lastBytes
-				lastBytes, lastTime = got, now
-				if elapsed <= 0 || delta <= 0 {
-					continue
-				}
-				remaining := total - got
-				backlog := remaining > int64(parallelDownloadChunk)*int64(limiter.currentLimit())
-				limiter.observe(float64(delta)/elapsed, backlog)
-			}
-		}
-	}()
+	limit := min(int64(parallelDownloadMaxWorkers), chunks)
+	limiter := newAdaptiveLimiter(int(min(int64(parallelDownloadStartWorkers), limit)), int(limit))
+	go func() { <-dlCtx.Done(); limiter.wakeAll() }()
 	var wg sync.WaitGroup
-	var errOnce sync.Once
-	var firstErr error
-	fail := func(err error) {
-		errOnce.Do(func() {
-			firstErr = err
-			cancel()
-		})
-	}
-	for range maxWorkers {
+	for range limit {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			buf := make([]byte, 32<<10)
-			for {
-				if !limiter.acquire(dlCtx) {
-					return
-				}
+			for limiter.acquire(dlCtx) {
 				start := next.Add(parallelDownloadChunk) - parallelDownloadChunk
 				if start >= total {
 					limiter.release()
 					return
 				}
-				end := start + parallelDownloadChunk
-				if end > total {
-					end = total
-				}
+				end := min(start+parallelDownloadChunk, total)
 				err := m.downloadRange(dlCtx, rawURL, resolvedURL, f, buf, start, end, total, &done, report, limiter)
 				limiter.release()
 				if err != nil {
-					if dlCtx.Err() != nil {
-						return
-					}
-					fail(err)
+					cancel(err)
 					return
 				}
 			}
 		}()
 	}
-	wg.Wait()
-	close(tickerStop)
-	<-tickerDone
-	close(wakeDone)
-	cancel()
+	workerDone := make(chan struct{})
+	go func() { wg.Wait(); close(workerDone) }()
+	ticker := time.NewTicker(adaptiveInterval)
+	defer ticker.Stop()
+	lastBytes, lastTime := int64(0), time.Now()
+observe:
+	for {
+		select {
+		case <-workerDone:
+			break observe
+		case now := <-ticker.C:
+			got := done.Load()
+			delta := got - lastBytes
+			elapsed := now.Sub(lastTime).Seconds()
+			lastBytes, lastTime = got, now
+			if elapsed <= 0 || delta <= 0 {
+				continue
+			}
+			backlog := total-got > int64(parallelDownloadChunk)*int64(limiter.currentLimit())
+			limiter.observe(float64(delta)/elapsed, backlog)
+		}
+	}
+	cause := context.Cause(dlCtx)
+	cancel(nil)
 	closeErr := f.Close()
-	if firstErr != nil {
-		return firstErr
+	if cause != nil && cause != context.Cause(ctx) {
+		return cause
 	}
 	if err := ctx.Err(); err != nil {
 		return err
-	}
-	if closeErr != nil {
+	} else if closeErr != nil {
 		return closeErr
 	}
 	if got := done.Load(); got != total {
@@ -702,62 +564,49 @@ func (m *Manager) downloadRanges(ctx context.Context, rawURL, resolvedURL, dest 
 	}
 	return nil
 }
-
 func (m *Manager) downloadRange(ctx context.Context, rawURL, resolvedURL string, f *os.File, buf []byte, start, end, total int64, done *atomic.Int64, report func(), limiter *adaptiveLimiter) error {
-	size := end - start
 	var lastErr error
 	var wait time.Duration
+	retry := func(err error, rateLimited bool) { limiter.noteRetry(rateLimited); lastErr = err }
+attempts:
 	for attempt := range downloadMaxAttempts {
-		if wait > 0 {
+		if wait > 0 || attempt > 0 {
+			if wait == 0 {
+				wait = time.Duration(attempt) * 500 * time.Millisecond
+			}
 			if err := sleepContext(ctx, wait); err != nil {
 				return err
 			}
 			wait = 0
-		} else if attempt > 0 {
-			if err := sleepContext(ctx, time.Duration(attempt)*500*time.Millisecond); err != nil {
-				return err
-			}
 		}
 		target := resolvedURL
 		if attempt > 0 {
-			// Re-request the original URL so expired redirect/signed URLs refresh.
-			target = rawURL
+			target = rawURL // refresh expired redirect/signed URLs
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		resp, err := m.doGet(ctx, target, "Accept-Encoding", "identity", "Range", fmt.Sprintf("bytes=%d-%d", start, end-1))
 		if err != nil {
-			return err
-		}
-		req.Header.Set("User-Agent", "LiteCat")
-		req.Header.Set("Accept-Encoding", "identity")
-		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end-1))
-		resp, err := m.client().Do(req)
-		if err != nil {
-			limiter.noteRetry(false)
-			lastErr = err
+			retry(err, false)
 			continue
 		}
 		if resp.StatusCode == http.StatusTooManyRequests {
 			wait = retryAfter(resp.Header, time.Duration(attempt+1)*time.Second)
 			resp.Body.Close()
-			limiter.noteRetry(true)
-			lastErr = errors.New("HTTP 429")
+			retry(errors.New("HTTP 429"), true)
 			continue
 		}
 		if resp.StatusCode != http.StatusPartialContent {
-			limiter.noteRetry(false)
-			lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
 			resp.Body.Close()
+			retry(fmt.Errorf("HTTP %d", resp.StatusCode), false)
 			continue
 		}
-		rStart, rEnd, rTotal, ok := parseContentRange(resp.Header.Get("Content-Range"))
+		dataRange := resp.Header.Get("Content-Range")
+		rStart, rEnd, rTotal, ok := parseContentRange(dataRange)
 		if !ok || rStart != start || rEnd != end-1 || rTotal != total {
-			limiter.noteRetry(false)
-			lastErr = fmt.Errorf("范围响应不匹配: %q", resp.Header.Get("Content-Range"))
 			resp.Body.Close()
+			retry(fmt.Errorf("范围响应不匹配: %q", dataRange), false)
 			continue
 		}
 		var written int64
-		readOK := true
 		for {
 			n, rerr := resp.Body.Read(buf)
 			if n > 0 {
@@ -773,56 +622,38 @@ func (m *Manager) downloadRange(ctx context.Context, rawURL, resolvedURL string,
 				break
 			}
 			if rerr != nil {
-				lastErr = rerr
-				readOK = false
-				break
+				resp.Body.Close()
+				done.Add(-written)
+				retry(rerr, false)
+				continue attempts
 			}
 		}
 		resp.Body.Close()
-		if readOK && written == size {
+		if written == end-start {
 			return nil
 		}
 		done.Add(-written)
-		if readOK {
-			lastErr = fmt.Errorf("分块不完整: %d/%d", written, size)
-		}
-		limiter.noteRetry(false)
-	}
-	if lastErr == nil {
-		lastErr = errors.New("未知错误")
+		retry(fmt.Errorf("分块不完整: %d/%d", written, end-start), false)
 	}
 	return lastErr
 }
 
-// adaptiveLimiter controls in-flight range requests. It probes higher
-// concurrency one step at a time, keeps increases only when throughput
-// improves, and backs off on throttling or network errors.
+// adaptiveLimiter adjusts in-flight range requests to observed throughput and retries.
 type adaptiveLimiter struct {
-	mu             sync.Mutex
-	cond           *sync.Cond
-	active         int
-	limit          int
-	max            int
-	haveBaseline   bool
-	justRaised     bool
-	lastThroughput float64
-	prevLimit      int
-	cooldown       int
-	lastBackoff    time.Time
+	mu                                      sync.Mutex
+	cond                                    *sync.Cond
+	active, limit, max, prevLimit, cooldown int
+	haveBaseline, justRaised                bool
+	lastThroughput                          float64
+	lastBackoff                             time.Time
 }
 
-func newAdaptiveLimiter(start, max int) *adaptiveLimiter {
-	if start < 1 {
-		start = 1
-	}
-	if max < start {
-		max = start
-	}
-	l := &adaptiveLimiter{limit: start, max: max}
+func newAdaptiveLimiter(start, maxLimit int) *adaptiveLimiter {
+	start = max(start, 1)
+	l := &adaptiveLimiter{limit: start, max: max(maxLimit, start)}
 	l.cond = sync.NewCond(&l.mu)
 	return l
 }
-
 func (l *adaptiveLimiter) acquire(ctx context.Context) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -835,26 +666,16 @@ func (l *adaptiveLimiter) acquire(ctx context.Context) bool {
 	l.active++
 	return true
 }
-
-func (l *adaptiveLimiter) release() {
-	l.mu.Lock()
-	l.active--
-	l.cond.Signal()
-	l.mu.Unlock()
+func (l *adaptiveLimiter) release()          { l.mu.Lock(); l.active--; l.cond.Signal(); l.mu.Unlock() }
+func (l *adaptiveLimiter) wakeAll()          { l.mu.Lock(); l.cond.Broadcast(); l.mu.Unlock() }
+func (l *adaptiveLimiter) currentLimit() int { l.mu.Lock(); defer l.mu.Unlock(); return l.limit }
+func (l *adaptiveLimiter) raise() {
+	if l.limit < l.max {
+		l.limit++
+		l.justRaised = true
+		l.cond.Broadcast()
+	}
 }
-
-func (l *adaptiveLimiter) wakeAll() {
-	l.mu.Lock()
-	l.cond.Broadcast()
-	l.mu.Unlock()
-}
-
-func (l *adaptiveLimiter) currentLimit() int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.limit
-}
-
 func (l *adaptiveLimiter) observe(throughput float64, backlog bool) {
 	if throughput <= 0 {
 		return
@@ -871,50 +692,32 @@ func (l *adaptiveLimiter) observe(throughput float64, backlog bool) {
 		return
 	}
 	if !l.haveBaseline {
-		l.haveBaseline = true
-		l.lastThroughput = throughput
-		l.prevLimit = l.limit
-		if l.limit < l.max {
-			l.limit++
-			l.justRaised = true
-			l.cond.Broadcast()
-		}
+		l.haveBaseline, l.lastThroughput, l.prevLimit = true, throughput, l.limit
+		l.raise()
 		return
 	}
 	if l.justRaised {
 		l.justRaised = false
 		switch {
 		case throughput >= l.lastThroughput*adaptiveImproveRatio:
-			l.lastThroughput = throughput
-			l.prevLimit = l.limit
-			if l.limit < l.max {
-				l.limit++
-				l.justRaised = true
-				l.cond.Broadcast()
-			}
+			l.lastThroughput, l.prevLimit = throughput, l.limit
+			l.raise()
 		case throughput < l.lastThroughput*adaptiveDropRatio:
-			l.limit /= 2
-			if l.limit < 1 {
-				l.limit = 1
-			}
-			l.haveBaseline = false
-			l.cooldown = adaptiveProbeCooldown
+			l.limit = max(l.limit/2, 1)
+			l.haveBaseline, l.cooldown = false, adaptiveProbeCooldown
 		default:
 			l.limit = l.prevLimit
-			l.haveBaseline = false
-			l.cooldown = adaptiveProbeCooldown
+			l.haveBaseline, l.cooldown = false, adaptiveProbeCooldown
 		}
 		return
 	}
 	if throughput < l.lastThroughput*adaptiveDropRatio && l.limit > 1 {
 		l.limit--
-		l.haveBaseline = false
-		l.cooldown = adaptiveProbeCooldown
+		l.haveBaseline, l.cooldown = false, adaptiveProbeCooldown
 		return
 	}
 	l.lastThroughput = throughput
 }
-
 func (l *adaptiveLimiter) noteRetry(rateLimited bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -922,23 +725,13 @@ func (l *adaptiveLimiter) noteRetry(rateLimited bool) {
 	if !l.lastBackoff.IsZero() && now.Sub(l.lastBackoff) < time.Second {
 		return
 	}
-	l.lastBackoff = now
+	next := l.limit - 1
 	if rateLimited {
-		l.limit /= 2
-		if l.limit < 1 {
-			l.limit = 1
-		}
-	} else {
-		l.limit--
-		if l.limit < 1 {
-			l.limit = 1
-		}
+		next = l.limit / 2
 	}
-	l.haveBaseline = false
-	l.justRaised = false
-	l.cooldown = adaptiveErrorCooldown
+	l.limit = max(next, 1)
+	l.lastBackoff, l.haveBaseline, l.justRaised, l.cooldown = now, false, false, adaptiveErrorCooldown
 }
-
 func sleepContext(ctx context.Context, d time.Duration) error {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
@@ -949,18 +742,13 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 		return nil
 	}
 }
-
 func retryAfter(h http.Header, fallback time.Duration) time.Duration {
 	raw := strings.TrimSpace(h.Get("Retry-After"))
 	if raw == "" {
 		raw = strings.TrimSpace(h.Get("X-RateLimit-Reset-short"))
 	}
 	if secs, err := strconv.Atoi(raw); err == nil && secs > 0 {
-		d := time.Duration(secs) * time.Second
-		if d > 30*time.Second {
-			d = 30 * time.Second
-		}
-		return d
+		return min(time.Duration(secs)*time.Second, 30*time.Second)
 	}
 	if when, err := http.ParseTime(raw); err == nil {
 		if d := time.Until(when); d > 0 && d <= 30*time.Second {
@@ -969,36 +757,18 @@ func retryAfter(h http.Header, fallback time.Duration) time.Duration {
 	}
 	return fallback
 }
-
 func parseContentRange(v string) (start, end, total int64, ok bool) {
-	v = strings.TrimSpace(v)
-	if !strings.HasPrefix(v, "bytes ") {
+	rest, prefixOK := strings.CutPrefix(strings.TrimSpace(v), "bytes ")
+	span, totalPart, slashOK := strings.Cut(rest, "/")
+	startPart, endPart, dashOK := strings.Cut(span, "-")
+	if !prefixOK || !slashOK || !dashOK {
 		return 0, 0, 0, false
 	}
-	v = strings.TrimPrefix(v, "bytes ")
-	slash := strings.IndexByte(v, '/')
-	if slash < 0 {
-		return 0, 0, 0, false
-	}
-	span, totalPart := v[:slash], v[slash+1:]
-	dash := strings.IndexByte(span, '-')
-	if dash < 0 {
-		return 0, 0, 0, false
-	}
-	var err error
-	if start, err = strconv.ParseInt(span[:dash], 10, 64); err != nil {
-		return 0, 0, 0, false
-	}
-	if end, err = strconv.ParseInt(span[dash+1:], 10, 64); err != nil {
-		return 0, 0, 0, false
-	}
-	if total, err = strconv.ParseInt(totalPart, 10, 64); err != nil || total <= 0 || start < 0 || end < start || end >= total {
+	start, errStart := strconv.ParseInt(startPart, 10, 64)
+	end, errEnd := strconv.ParseInt(endPart, 10, 64)
+	total, errTotal := strconv.ParseInt(totalPart, 10, 64)
+	if errStart != nil || errEnd != nil || errTotal != nil || total <= 0 || start < 0 || end < start || end >= total {
 		return 0, 0, 0, false
 	}
 	return start, end, total, true
-}
-
-func parseContentRangeTotal(v string) (int64, bool) {
-	_, _, total, ok := parseContentRange(v)
-	return total, ok
 }

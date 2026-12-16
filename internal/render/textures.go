@@ -7,6 +7,7 @@ import (
 	"litecat/internal/model"
 	"litecat/internal/modres"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,8 +22,8 @@ type Texture struct {
 func (t *Texture) Image() *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
 	for i, c := range t.Pix {
-		off := img.PixOffset(i%16, i/16)
-		img.Pix[off], img.Pix[off+1], img.Pix[off+2], img.Pix[off+3] = c.R, c.G, c.B, c.A
+		o := img.PixOffset(i%16, i/16)
+		img.Pix[o], img.Pix[o+1], img.Pix[o+2], img.Pix[o+3] = c.R, c.G, c.B, c.A
 	}
 	return img
 }
@@ -48,14 +49,9 @@ const (
 )
 
 var tintColors = [...]RGBA{
-	tintNone:         {255, 255, 255, 255},
-	tintGrass:        {0x91, 0xBD, 0x59, 255},
-	tintFoliage:      {0x77, 0xAB, 0x2F, 255},
-	tintDryFoliage:   {0x9C, 0x7A, 0x4B, 255},
-	tintWater:        {0x3F, 0x76, 0xE4, 255},
-	tintRedstone:     {0xD8, 0x1C, 0x12, 255},
-	tintSpruceLeaves: {0x61, 0x99, 0x61, 255},
-	tintBirchLeaves:  {0x80, 0xA7, 0x55, 255},
+	tintNone: {255, 255, 255, 255}, tintGrass: {0x91, 0xBD, 0x59, 255}, tintFoliage: {0x77, 0xAB, 0x2F, 255},
+	tintDryFoliage: {0x9C, 0x7A, 0x4B, 255}, tintWater: {0x3F, 0x76, 0xE4, 255}, tintRedstone: {0xD8, 0x1C, 0x12, 255},
+	tintSpruceLeaves: {0x61, 0x99, 0x61, 255}, tintBirchLeaves: {0x80, 0xA7, 0x55, 255},
 }
 
 func splitBlockName(name string) (ns, base string) {
@@ -64,19 +60,9 @@ func splitBlockName(name string) (ns, base string) {
 	}
 	return "minecraft", name
 }
-func statePath(name string) string {
-	_, base := splitBlockName(name)
-	return base
-}
+func statePath(name string) string { _, base := splitBlockName(name); return base }
 func finished(pix [256]RGBA, name string) *Texture {
-	t := &Texture{Pix: pix, Name: name}
-	for _, c := range pix {
-		if c.A > 0 && c.A < 250 {
-			t.Translucent = true
-			break
-		}
-	}
-	return t
+	return &Texture{Pix: pix, Name: name, Translucent: slices.ContainsFunc(pix[:], func(c RGBA) bool { return c.A > 0 && c.A < 250 })}
 }
 func cachedTexture(key string, build func() *Texture) *Texture {
 	if v, ok := textureCache.Load(key); ok {
@@ -89,15 +75,7 @@ func cachedTexture(key string, build func() *Texture) *Texture {
 	actual, _ := textureCache.LoadOrStore(key, t)
 	return actual.(*Texture)
 }
-func clampColor(v float64) uint8 {
-	if v < 0 {
-		return 0
-	}
-	if v > 255 {
-		return 255
-	}
-	return uint8(math.Round(v))
-}
+func clampColor(v float64) uint8 { return uint8(math.Round(min(max(v, 0), 255))) }
 func assetPrefix() string {
 	return strconv.FormatUint(modres.Generation(), 10) + ":" + strconv.FormatUint(modres.VanillaGeneration(), 10) + "|"
 }
@@ -123,18 +101,15 @@ func tintAlpha(st model.BlockState, base string, tintIndex int) (tintKind, uint8
 	}
 	return tintFoliage, alpha
 }
+
+var noLeafTint = map[string]bool{"cherry_leaves": true, "azalea_leaves": true, "flowering_azalea_leaves": true, "pale_oak_leaves": true}
+var leafTints = map[string]tintKind{"spruce": tintSpruceLeaves, "birch": tintBirchLeaves}
+
 func leafTint(base string) tintKind {
-	switch base {
-	case "cherry_leaves", "azalea_leaves", "flowering_azalea_leaves", "pale_oak_leaves":
+	if noLeafTint[base] {
 		return tintNone
 	}
-	switch strings.TrimSuffix(base, "_leaves") {
-	case "spruce":
-		return tintSpruceLeaves
-	case "birch":
-		return tintBirchLeaves
-	}
-	return tintFoliage
+	return pick(leafTints, strings.TrimSuffix(base, "_leaves"), tintFoliage)
 }
 func specialAlpha(base string) uint8 {
 	switch {
@@ -185,6 +160,9 @@ func officialRaw(name string) (*[256]RGBA, bool) {
 	rawCache.Store(key, raw)
 	return &raw, true
 }
+
+var vanillaAliases = map[string]string{"chain": "iron_chain", "grass": "short_grass"}
+
 func vanillaTextureName(ref string) (string, bool) {
 	ns, path := splitBlockName(ref)
 	if ns != "minecraft" {
@@ -194,11 +172,8 @@ func vanillaTextureName(ref string) (string, bool) {
 	if !ok || path == "" {
 		return "", false
 	}
-	switch path {
-	case "chain":
-		path = "iron_chain"
-	case "grass":
-		path = "short_grass"
+	if alias, ok := vanillaAliases[path]; ok {
+		path = alias
 	}
 	return path, true
 }
@@ -232,6 +207,10 @@ func loadOfficial(name string, tint tintKind, alpha uint8) *Texture {
 		return finished(pix, name)
 	})
 }
+func modTextureName(ref string) string {
+	p := statePath(ref)
+	return p[strings.LastIndexByte(p, '/')+1:]
+}
 func modTexture(ref string) *Texture {
 	if ref == "" {
 		return nil
@@ -241,16 +220,7 @@ func modTexture(ref string) *Texture {
 		if img == nil {
 			return nil
 		}
-		raw := texturePixelsFromImage(img)
-		name := ref
-		if _, p := splitBlockName(ref); p != "" {
-			if i := strings.LastIndexByte(p, '/'); i >= 0 {
-				name = p[i+1:]
-			} else {
-				name = p
-			}
-		}
-		return finished(raw, name)
+		return finished(texturePixelsFromImage(img), modTextureName(ref))
 	})
 }
 func texturePixelsFromImage(img image.Image) [256]RGBA {
@@ -268,15 +238,9 @@ func texturePixelsFromImage(img image.Image) [256]RGBA {
 		frameH = w
 	}
 	for y := range 16 {
-		sy := b.Min.Y + ((y*2+1)*frameH)/(16*2)
-		if sy >= b.Min.Y+frameH {
-			sy = b.Min.Y + frameH - 1
-		}
+		sy := min(b.Min.Y+((y*2+1)*frameH)/32, b.Min.Y+frameH-1)
 		for x := range 16 {
-			sx := b.Min.X + ((x*2+1)*w)/(16*2)
-			if sx >= b.Min.X+w {
-				sx = b.Min.X + w - 1
-			}
+			sx := min(b.Min.X+((x*2+1)*w)/32, b.Min.X+w-1)
 			c := color.NRGBAModel.Convert(img.At(sx, sy)).(color.NRGBA)
 			raw[y*16+x] = RGBA{R: c.R, G: c.G, B: c.B, A: c.A}
 		}
@@ -284,43 +248,31 @@ func texturePixelsFromImage(img image.Image) [256]RGBA {
 	return raw
 }
 func refTexture(ns, ref string, tint tintKind, alpha uint8) *Texture {
-	if ns == "minecraft" {
-		name, ok := vanillaTextureName(ref)
-		if !ok {
-			return nil
-		}
-		return loadOfficial(name, tint, alpha)
+	if ns != "minecraft" {
+		return modTexture(ref)
 	}
-	return modTexture(ref)
+	name, ok := vanillaTextureName(ref)
+	if !ok {
+		return nil
+	}
+	return loadOfficial(name, tint, alpha)
 }
 func quadKey(ns string, q modres.Quad, tint tintKind, alpha uint8) string {
-	var b strings.Builder
-	b.WriteString(ns)
-	b.WriteByte('|')
-	b.WriteString(q.Tex)
-	b.WriteByte('|')
-	b.WriteString(strconv.Itoa(int(tint)))
-	b.WriteByte(':')
-	b.WriteString(strconv.Itoa(int(alpha)))
+	f := func(v float64) string { return strconv.FormatFloat(v, 'g', -1, 64) }
+	s := ns + "|" + q.Tex + "|" + strconv.Itoa(int(tint)) + ":" + strconv.Itoa(int(alpha))
 	if q.HasUV {
-		b.WriteString("|uv:")
-		for i := range 4 {
-			b.WriteString(strconv.FormatFloat(q.UV[i], 'g', -1, 64))
-			b.WriteByte(',')
-		}
+		s += "|uv:" + f(q.UV[0]) + "," + f(q.UV[1]) + "," + f(q.UV[2]) + "," + f(q.UV[3]) + ","
 	}
 	if q.UVRot != 0 {
-		b.WriteString("|r:")
-		b.WriteString(strconv.Itoa(q.UVRot))
+		s += "|r:" + strconv.Itoa(q.UVRot)
 	}
-	return b.String()
+	return s
 }
 func cropResample(src *Texture, x0, y0, x1, y1 int) *Texture {
 	if src == nil {
 		return nil
 	}
-	x0, x1 = clampInt(x0, 0, 16), clampInt(x1, 0, 16)
-	y0, y1 = clampInt(y0, 0, 16), clampInt(y1, 0, 16)
+	x0, x1, y0, y1 = clampInt(x0, 0, 16), clampInt(x1, 0, 16), clampInt(y0, 0, 16), clampInt(y1, 0, 16)
 	if x1 <= x0 || y1 <= y0 {
 		return src
 	}
@@ -355,30 +307,18 @@ func rotateTexCW(src *Texture, turns int) *Texture {
 	return finished(cur, src.Name)
 }
 func quadTexture(ns string, q modres.Quad, tint tintKind, alpha uint8) *Texture {
-	if ns == "minecraft" {
-		if !q.HasUV && q.UVRot == 0 {
-			return refTexture(ns, q.Tex, tint, alpha)
-		}
-		return cachedTexture("vq|"+assetPrefix()+quadKey(ns, q, tint, alpha), func() *Texture {
-			base := refTexture(ns, q.Tex, tint, alpha)
-			if base == nil {
-				return nil
-			}
-			tex := base
-			if q.HasUV {
-				tex = cropResample(tex, int(math.Round(q.UV[0])), int(math.Round(q.UV[1])), int(math.Round(q.UV[2])), int(math.Round(q.UV[3])))
-			}
-			if q.UVRot != 0 {
-				tex = rotateTexCW(tex, q.UVRot)
-			}
-			return tex
-		})
+	if ns == "minecraft" && !q.HasUV && q.UVRot == 0 {
+		return refTexture(ns, q.Tex, tint, alpha)
 	}
-	if !q.HasUV && q.UVRot == 0 {
+	if ns != "minecraft" && !q.HasUV && q.UVRot == 0 {
 		return modTexture(q.Tex)
 	}
-	return cachedTexture("mq|"+assetPrefix()+quadKey(ns, q, tint, alpha), func() *Texture {
-		base := modTexture(q.Tex)
+	prefix := "vq|"
+	if ns != "minecraft" {
+		prefix = "mq|"
+	}
+	return cachedTexture(prefix+assetPrefix()+quadKey(ns, q, tint, alpha), func() *Texture {
+		base := refTexture(ns, q.Tex, tint, alpha)
 		if base == nil {
 			return nil
 		}
@@ -416,10 +356,9 @@ func waterFlowTexture() *Texture {
 							continue
 						}
 						c := color.NRGBAModel.Convert(img.At(sx, sy)).(color.NRGBA)
-						if c.A == 0 {
-							continue
+						if c.A != 0 {
+							sr, sg, sb, n = sr+int(c.R), sg+int(c.G), sb+int(c.B), n+1
 						}
-						sr, sg, sb, n = sr+int(c.R), sg+int(c.G), sb+int(c.B), n+1
 					}
 				}
 				if n > 0 {
@@ -437,38 +376,36 @@ func waterFlowTexture() *Texture {
 }
 func waterFlowTurnsTex(turns int) *Texture {
 	turns = ((turns % 4) + 4) % 4
-	return cachedTexture("water|flow|"+assetPrefix()+strconv.Itoa(turns), func() *Texture {
-		return rotateTexCW(waterFlowTexture(), turns)
-	})
+	return cachedTexture("water|flow|"+assetPrefix()+strconv.Itoa(turns), func() *Texture { return rotateTexCW(waterFlowTexture(), turns) })
+}
+func firstOfficial(cands ...string) string {
+	for _, c := range cands {
+		if _, ok := officialRaw(c); ok {
+			return c
+		}
+	}
+	return ""
 }
 func fallbackName(st model.BlockState, base string) string {
 	for strings.HasPrefix(base, "waxed_") {
 		base = strings.TrimPrefix(base, "waxed_")
 	}
-	for _, suffix := range []string{"_wall_hanging_sign", "_hanging_sign", "_wall_sign", "_sign"} {
-		if stem, ok := strings.CutSuffix(base, suffix); ok {
-			if stem == "" || stem == "sign" {
-				return "oak_planks"
-			}
-			return stem + "_planks"
-		}
+	if planks, ok := signPlanksOf(base); ok {
+		return planks
 	}
 	if strings.HasSuffix(base, "_bed") || strings.HasSuffix(base, "_banner") || strings.HasSuffix(base, "_carpet") {
 		stem := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(base, "_bed"), "_banner"), "_carpet")
 		if stem == "moss" || stem == "pale_moss" {
 			return stem + "_block"
 		}
-		if _, ok := officialRaw(stem + "_wool"); ok {
-			return stem + "_wool"
+		if w := firstOfficial(stem + "_wool"); w != "" {
+			return w
 		}
 	}
 	if strings.HasSuffix(base, "_candle_cake") || strings.HasSuffix(base, "_candle") {
 		stem := strings.TrimSuffix(strings.TrimSuffix(base, "_cake"), "_candle")
-		if _, ok := officialRaw(stem + "_candle"); ok {
-			return stem + "_candle"
-		}
-		if _, ok := officialRaw("candle"); ok {
-			return "candle"
+		if c := firstOfficial(stem+"_candle", "candle"); c != "" {
+			return c
 		}
 	}
 	if strings.HasSuffix(base, "_bulb") {
@@ -479,17 +416,15 @@ func fallbackName(st model.BlockState, base string) string {
 		if st.Props["powered"] == "true" {
 			name += "_powered"
 		}
-		if _, ok := officialRaw(name); ok {
-			return name
+		if c := firstOfficial(name); c != "" {
+			return c
 		}
 		return base
 	}
 	for _, suffix := range []string{"_wall", "_fence_gate", "_fence", "_door", "_trapdoor", "_slab", "_stairs", "_pressure_plate", "_button", "_pane"} {
 		if stem, ok := strings.CutSuffix(base, suffix); ok {
-			for _, cand := range []string{stem, stem + "s", stem + "_block", stem + "_bricks", stem + "_planks", stem + "_tiles", "smooth_" + stem} {
-				if _, ok := officialRaw(cand); ok {
-					return cand
-				}
+			if c := firstOfficial(stem, stem+"s", stem+"_block", stem+"_bricks", stem+"_planks", stem+"_tiles", "smooth_"+stem); c != "" {
+				return c
 			}
 		}
 	}
@@ -507,8 +442,8 @@ func fallbackTexture(st model.BlockState) *Texture {
 		h := fnv.New32a()
 		_, _ = h.Write([]byte(full))
 		col := hsvToRGB(float64(h.Sum32()%360)/360.0, 0.48, 0.72)
-		var pix [256]RGBA
 		c := RGBA{R: col[0], G: col[1], B: col[2], A: 255}
+		var pix [256]RGBA
 		for i := range pix {
 			pix[i] = c
 		}
@@ -567,15 +502,7 @@ func opaquePixels(t *Texture) int {
 	return n
 }
 func textureFullyOpaque(t *Texture) bool {
-	if t == nil {
-		return false
-	}
-	for _, c := range t.Pix {
-		if c.A != 255 {
-			return false
-		}
-	}
-	return true
+	return t != nil && !slices.ContainsFunc(t.Pix[:], func(c RGBA) bool { return c.A != 255 })
 }
 func faceTexture(st model.BlockState, face int) *Texture {
 	m := buildBlockModel(st)
@@ -617,23 +544,19 @@ func faceTexture(st model.BlockState, face int) *Texture {
 	_, base := splitBlockName(st.Name)
 	return fallbackFaceTexture(st, base)
 }
-func TextureForFace(st model.BlockState, face int) *Texture {
-	key := assetPrefix() + st.String() + "|" + strconv.Itoa(face)
-	if v, ok := textureCache.Load(key); ok {
+func cachedIn(cache *sync.Map, key string, build func() *Texture) *Texture {
+	if v, ok := cache.Load(key); ok {
 		return v.(*Texture)
 	}
-	tex := faceTexture(st, face)
-	textureCache.Store(key, tex)
+	tex := build()
+	cache.Store(key, tex)
 	return tex
 }
+func TextureForFace(st model.BlockState, face int) *Texture {
+	return cachedIn(&textureCache, assetPrefix()+st.String()+"|"+strconv.Itoa(face), func() *Texture { return faceTexture(st, face) })
+}
 func TextureForIcon(st model.BlockState) *Texture {
-	key := assetPrefix() + st.String()
-	if v, ok := iconCache.Load(key); ok {
-		return v.(*Texture)
-	}
-	tex := iconTexture(st)
-	iconCache.Store(key, tex)
-	return tex
+	return cachedIn(&iconCache, assetPrefix()+st.String(), func() *Texture { return iconTexture(st) })
 }
 func iconTexture(st model.BlockState) *Texture {
 	m := buildBlockModel(st)
@@ -641,19 +564,10 @@ func iconTexture(st model.BlockState) *Texture {
 	if len(m.quads) > 0 {
 		var best *Texture
 		bestMatch, bestFace, bestArea := false, false, -1.0
-		var frontDir vec3
 		chestLike := base == "chest" || base == "trapped_chest" || base == "ender_chest"
-		if chestLike {
-			switch st.Props["facing"] {
-			case "east":
-				frontDir = vec3{1, 0, 0}
-			case "west":
-				frontDir = vec3{-1, 0, 0}
-			case "south":
-				frontDir = vec3{0, 0, 1}
-			default:
-				frontDir = vec3{0, 0, -1}
-			}
+		frontDir := chestFrontDirs[st.Props["facing"]]
+		if frontDir == (vec3{}) {
+			frontDir = vec3{0, 0, -1}
 		}
 		for i := range m.quads {
 			q := &m.quads[i]
@@ -704,18 +618,8 @@ func iconTexture(st model.BlockState) *Texture {
 	}
 	return fallbackFaceTexture(st, base)
 }
-func frontFace(st model.BlockState) int {
-	switch st.Props["facing"] {
-	case "east":
-		return 0
-	case "west":
-		return 1
-	case "south":
-		return 4
-	case "up":
-		return 2
-	case "down":
-		return 3
-	}
-	return 5
-}
+
+var chestFrontDirs = map[string]vec3{"east": {1, 0, 0}, "west": {-1, 0, 0}, "south": {0, 0, 1}}
+var frontFaces = map[string]int{"east": 0, "west": 1, "south": 4, "up": 2, "down": 3}
+
+func frontFace(st model.BlockState) int { return pick(frontFaces, st.Props["facing"], 5) }

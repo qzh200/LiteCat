@@ -1,6 +1,7 @@
 package render
 
 import (
+	"cmp"
 	"image"
 	"litecat/internal/model"
 	"math"
@@ -225,15 +226,7 @@ func (r *Renderer) RenderProjection(dst *image.RGBA, scene *Scene, proj Projecti
 	for i := range r.pending {
 		r.order = append(r.order, pendingOrder{depth: r.pending[i].depth, idx: int32(i)})
 	}
-	slices.SortFunc(r.order, func(a, b pendingOrder) int {
-		if a.depth < b.depth {
-			return -1
-		}
-		if a.depth > b.depth {
-			return 1
-		}
-		return 0
-	})
+	slices.SortFunc(r.order, func(a, b pendingOrder) int { return cmp.Compare(a.depth, b.depth) })
 	for _, oi := range r.order {
 		p := &r.pending[oi.idx]
 		if p.n == 4 {
@@ -267,14 +260,7 @@ func (r *Renderer) drawQuad(dst *image.RGBA, zbuf []float64, w, h int, proj *Pro
 		if maxX < 0 || minX >= float64(w) || maxY < 0 || minY >= float64(h) {
 			return
 		}
-		if blend {
-			var p pendingQuad
-			p.n, p.tex, p.depth = 4, tex, depth*0.25
-			copy(p.verts[:4], vs[:])
-			r.pending = append(r.pending, p)
-			return
-		}
-		r.rasterQuad(dst, zbuf, w, h, tex, vs, false, false)
+		r.submitQuad(dst, zbuf, w, h, tex, vs[:], depth, blend, false)
 		return
 	}
 	var cv [4]clipVert
@@ -327,21 +313,7 @@ func (r *Renderer) drawQuad(dst *image.RGBA, zbuf []float64, w, h int, proj *Pro
 	if maxX < 0 || minX >= float64(w) || maxY < 0 || minY >= float64(h) {
 		return
 	}
-	n := len(cp)
-	if blend {
-		var p pendingQuad
-		p.n, p.tex, p.depth = n, tex, depth/float64(n)
-		copy(p.verts[:n], vs[:n])
-		r.pending = append(r.pending, p)
-		return
-	}
-	if n == 4 {
-		r.rasterQuad(dst, zbuf, w, h, tex, [4]rasterVert{vs[0], vs[1], vs[2], vs[3]}, false, true)
-		return
-	}
-	for i := 1; i+1 < n; i++ {
-		r.rasterTri(dst, zbuf, w, h, tex, vs[0], vs[i], vs[i+1], false, true)
-	}
+	r.submitQuad(dst, zbuf, w, h, tex, vs[:len(cp)], depth, blend, true)
 }
 
 func clipNearQuad(src [4]clipVert, near float64, out *[6]clipVert) int {
@@ -372,6 +344,56 @@ func clipNearQuad(src [4]clipVert, near float64, out *[6]clipVert) int {
 	return m
 }
 
+func (r *Renderer) submitQuad(dst *image.RGBA, zbuf []float64, w, h int, tex *Texture, vs []rasterVert, depth float64, blend, persp bool) {
+	n := len(vs)
+	if blend {
+		var p pendingQuad
+		p.n, p.tex, p.depth = n, tex, depth/float64(n)
+		copy(p.verts[:n], vs)
+		r.pending = append(r.pending, p)
+		return
+	}
+	if n == 4 {
+		r.rasterQuad(dst, zbuf, w, h, tex, [4]rasterVert{vs[0], vs[1], vs[2], vs[3]}, false, persp)
+		return
+	}
+	for i := 1; i+1 < n; i++ {
+		r.rasterTri(dst, zbuf, w, h, tex, vs[0], vs[i], vs[i+1], false, persp)
+	}
+}
+
+func rasterBounds(minX, maxX, minY, maxY float64, w, h int) (x0, x1, y0, y1 int, ok bool) {
+	if maxX < 0 || minX >= float64(w) || maxY < 0 || minY >= float64(h) {
+		return 0, 0, 0, 0, false
+	}
+	x0, x1 = max(0, int(math.Floor(minX))), min(w, int(math.Ceil(maxX)))
+	y0, y1 = max(0, int(math.Floor(minY))), min(h, int(math.Ceil(maxY)))
+	return x0, x1, y0, y1, x0 < x1 && y0 < y1
+}
+
+func rasterShade(pix *[256]RGBA, out []byte, off int, u, v, l float64, blend bool) bool {
+	if u < 0 {
+		return false
+	}
+	c := pix[max(0, min(15, int(v)))*16+min(15, max(0, int(u)))]
+	if c.A == 0 || !blend && c.A < 250 {
+		return false
+	}
+	if !blend {
+		out[off] = shadeByte(float64(c.R) * l)
+		out[off+1] = shadeByte(float64(c.G) * l)
+		out[off+2] = shadeByte(float64(c.B) * l)
+		out[off+3] = 255
+		return true
+	}
+	a, inv := uint32(c.A), uint32(255-c.A)
+	out[off] = uint8((uint32(shadeByte(float64(c.R)*l))*a + uint32(out[off])*inv + 127) / 255)
+	out[off+1] = uint8((uint32(shadeByte(float64(c.G)*l))*a + uint32(out[off+1])*inv + 127) / 255)
+	out[off+2] = uint8((uint32(shadeByte(float64(c.B)*l))*a + uint32(out[off+2])*inv + 127) / 255)
+	out[off+3] = uint8(a + (uint32(out[off+3])*inv+127)/255)
+	return false
+}
+
 func (r *Renderer) rasterQuad(dst *image.RGBA, zbuf []float64, w, h int, tex *Texture, v [4]rasterVert, blend, persp bool) {
 	area := (v[1].x-v[0].x)*(v[2].y-v[0].y) - (v[1].y-v[0].y)*(v[2].x-v[0].x) +
 		(v[2].x-v[1].x)*(v[3].y-v[1].y) - (v[2].y-v[1].y)*(v[3].x-v[1].x)
@@ -387,24 +409,8 @@ func (r *Renderer) rasterQuad(dst *image.RGBA, zbuf []float64, w, h int, tex *Te
 	maxX := math.Max(v[0].x, math.Max(v[1].x, math.Max(v[2].x, v[3].x)))
 	minY := math.Min(v[0].y, math.Min(v[1].y, math.Min(v[2].y, v[3].y)))
 	maxY := math.Max(v[0].y, math.Max(v[1].y, math.Max(v[2].y, v[3].y)))
-	if maxX < 0 || minX >= float64(w) || maxY < 0 || minY >= float64(h) {
-		return
-	}
-	x0, x1 := int(math.Floor(minX)), int(math.Ceil(maxX))
-	y0, y1 := int(math.Floor(minY)), int(math.Ceil(maxY))
-	if x0 < 0 {
-		x0 = 0
-	}
-	if y0 < 0 {
-		y0 = 0
-	}
-	if x1 > w {
-		x1 = w
-	}
-	if y1 > h {
-		y1 = h
-	}
-	if x0 >= x1 || y0 >= y1 {
+	x0, x1, y0, y1, ok := rasterBounds(minX, maxX, minY, maxY, w, h)
+	if !ok {
 		return
 	}
 	i0, i1, i2 := 0, 1, 2
@@ -483,37 +489,8 @@ func (r *Renderer) rasterQuad(dst *image.RGBA, zbuf []float64, w, h int, tex *Te
 						uu = -1
 					}
 				}
-				if uu >= 0 {
-					tx := int(uu)
-					if tx > 15 {
-						tx = 15
-					}
-					ty := int(vv)
-					if ty < 0 {
-						ty = 0
-					} else if ty > 15 {
-						ty = 15
-					}
-					c := pix[ty*16+tx]
-					if c.A != 0 {
-						off := yBase + x*4
-						if !blend {
-							if c.A >= 250 {
-								out[off] = shadeByte(float64(c.R) * ll)
-								out[off+1] = shadeByte(float64(c.G) * ll)
-								out[off+2] = shadeByte(float64(c.B) * ll)
-								out[off+3] = 255
-								zRow[x] = zCur
-							}
-						} else {
-							a := uint32(c.A)
-							inv := 255 - a
-							out[off] = uint8((uint32(shadeByte(float64(c.R)*ll))*a + uint32(out[off])*inv + 127) / 255)
-							out[off+1] = uint8((uint32(shadeByte(float64(c.G)*ll))*a + uint32(out[off+1])*inv + 127) / 255)
-							out[off+2] = uint8((uint32(shadeByte(float64(c.B)*ll))*a + uint32(out[off+2])*inv + 127) / 255)
-							out[off+3] = uint8(a + (uint32(out[off+3])*inv+127)/255)
-						}
-					}
+				if rasterShade(pix, out, yBase+x*4, uu, vv, ll, blend) {
+					zRow[x] = zCur
 				}
 			}
 			r0 += e[0].gx
@@ -545,24 +522,8 @@ func (r *Renderer) rasterTri(dst *image.RGBA, zbuf []float64, w, h int, tex *Tex
 	maxX := math.Max(a.x, math.Max(b.x, c.x))
 	minY := math.Min(a.y, math.Min(b.y, c.y))
 	maxY := math.Max(a.y, math.Max(b.y, c.y))
-	if maxX < 0 || minX >= float64(w) || maxY < 0 || minY >= float64(h) {
-		return
-	}
-	x0, x1 := int(math.Floor(minX)), int(math.Ceil(maxX))
-	y0, y1 := int(math.Floor(minY)), int(math.Ceil(maxY))
-	if x0 < 0 {
-		x0 = 0
-	}
-	if y0 < 0 {
-		y0 = 0
-	}
-	if x1 > w {
-		x1 = w
-	}
-	if y1 > h {
-		y1 = h
-	}
-	if x0 >= x1 || y0 >= y1 {
+	x0, x1, y0, y1, ok := rasterBounds(minX, maxX, minY, maxY, w, h)
+	if !ok {
 		return
 	}
 	invArea := 1 / area
@@ -614,37 +575,8 @@ func (r *Renderer) rasterTri(dst *image.RGBA, zbuf []float64, w, h int, tex *Tex
 						uu = -1
 					}
 				}
-				if uu >= 0 {
-					tx := int(uu)
-					if tx > 15 {
-						tx = 15
-					}
-					ty := int(vv)
-					if ty < 0 {
-						ty = 0
-					} else if ty > 15 {
-						ty = 15
-					}
-					c := pix[ty*16+tx]
-					if c.A != 0 {
-						off := yBase + x*4
-						if !blend {
-							if c.A >= 250 {
-								out[off] = shadeByte(float64(c.R) * ll)
-								out[off+1] = shadeByte(float64(c.G) * ll)
-								out[off+2] = shadeByte(float64(c.B) * ll)
-								out[off+3] = 255
-								zRow[x] = zCur
-							}
-						} else {
-							a := uint32(c.A)
-							inv := 255 - a
-							out[off] = uint8((uint32(shadeByte(float64(c.R)*ll))*a + uint32(out[off])*inv + 127) / 255)
-							out[off+1] = uint8((uint32(shadeByte(float64(c.G)*ll))*a + uint32(out[off+1])*inv + 127) / 255)
-							out[off+2] = uint8((uint32(shadeByte(float64(c.B)*ll))*a + uint32(out[off+2])*inv + 127) / 255)
-							out[off+3] = uint8(a + (uint32(out[off+3])*inv+127)/255)
-						}
-					}
+				if rasterShade(pix, out, yBase+x*4, uu, vv, ll, blend) {
+					zRow[x] = zCur
 				}
 			}
 			r0 += stepX0

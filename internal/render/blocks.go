@@ -23,11 +23,11 @@ func buildBlockModel(st model.BlockState) blockModel {
 	if base == "" {
 		return fallbackModel(st)
 	}
-	if ns == "minecraft" {
-		if m, ok := jsonModel(modres.VanillaStore(), ns, st, base); ok {
-			return m
-		}
-	} else if m, ok := jsonModel(modres.Active(), ns, st, base); ok {
+	store := modres.VanillaStore()
+	if ns != "minecraft" {
+		store = modres.Active()
+	}
+	if m, ok := jsonModel(store, ns, st, base); ok {
 		return m
 	}
 	if m, ok := specialModel(st, base); ok {
@@ -81,22 +81,17 @@ func quadsModel(ns string, st model.BlockState, base string, r modres.BlockModel
 	if len(quads) == 0 {
 		return blockModel{}, false
 	}
-	return blockModel{
-		quads:    quads,
-		shapeKey: "q:" + r.Key,
-		tex:      BlockTextures{Parts: [][6]*Texture{{}}, Extra: extra},
-	}, true
+	return blockModel{quads: quads, shapeKey: "q:" + r.Key, tex: BlockTextures{Parts: [][6]*Texture{{}}, Extra: extra}}, true
 }
 func cubeModel(ns string, st model.BlockState, base string, r modres.BlockModel) (blockModel, bool) {
 	var faces [6]*Texture
 	var first *Texture
 	for fi := range 6 {
-		ref := r.Faces[fi]
-		if ref == "" {
+		if r.Faces[fi] == "" {
 			continue
 		}
 		tint, alpha := tintAlpha(st, base, r.FaceTint[fi])
-		tex := refTexture(ns, ref, tint, alpha)
+		tex := refTexture(ns, r.Faces[fi], tint, alpha)
 		if tex == nil {
 			continue
 		}
@@ -115,8 +110,7 @@ func cubeModel(ns string, st model.BlockState, base string, r modres.BlockModel)
 	}
 	m := blockModel{shapeKey: "van:" + r.Key, tex: BlockTextures{Parts: [][6]*Texture{faces}}}
 	if r.Solid {
-		m.boxes = fullBoxes
-		m.fullOpaque = opaqueFaces(base, faces)
+		m.boxes, m.fullOpaque = fullBoxes, opaqueFaces(base, faces)
 	} else {
 		m.boxes, m.shapeKey = shapeForState(st)
 		m.shapeKey = "van:" + r.Key + "|" + m.shapeKey
@@ -135,14 +129,19 @@ func opaqueFaces(base string, faces [6]*Texture) bool {
 	}
 	return true
 }
+
+var chestBases = map[string]bool{
+	"chest": true, "trapped_chest": true, "ender_chest": true, "copper_chest": true,
+	"exposed_copper_chest": true, "weathered_copper_chest": true, "oxidized_copper_chest": true,
+}
+
 func specialModel(st model.BlockState, base string) (blockModel, bool) {
 	switch {
 	case base == "water" || base == "bubble_column":
 		return waterModel(st, base), true
 	case base == "lava":
 		return lavaModel(), true
-	case base == "chest" || base == "trapped_chest" || base == "ender_chest" ||
-		base == "copper_chest" || base == "exposed_copper_chest" || base == "weathered_copper_chest" || base == "oxidized_copper_chest":
+	case chestBases[base]:
 		return chestModel(st, base), true
 	case base == "conduit":
 		return conduitModel(), true
@@ -176,10 +175,7 @@ func specialModel(st model.BlockState, base string) (blockModel, bool) {
 func fallbackModel(st model.BlockState) blockModel {
 	_, base := splitBlockName(st.Name)
 	tex := fallbackFaceTexture(st, base)
-	var faces [6]*Texture
-	for i := range faces {
-		faces[i] = tex
-	}
+	faces := fillFaces(tex)
 	boxes, key := shapeForState(st)
 	m := blockModel{boxes: boxes, shapeKey: "fb:" + key, tex: BlockTextures{Parts: [][6]*Texture{faces}}}
 	if isFullShape(boxes) {
@@ -187,10 +183,15 @@ func fallbackModel(st model.BlockState) blockModel {
 	}
 	return m
 }
+func fillFaces(tex *Texture) (faces [6]*Texture) {
+	for i := range faces {
+		faces[i] = tex
+	}
+	return
+}
 func waterLevel(st model.BlockState) int {
-	raw := strings.TrimSpace(st.Props["level"])
 	n := 0
-	for _, r := range raw {
+	for _, r := range strings.TrimSpace(st.Props["level"]) {
 		if r < '0' || r > '9' {
 			return 0
 		}
@@ -208,8 +209,7 @@ func waterHeightFromLevel(level int) float64 {
 	return float64(8-max(level, 0)) / 9.0
 }
 func waterModel(st model.BlockState, base string) blockModel {
-	level := waterLevel(st)
-	h := waterHeightFromLevel(level)
+	level, h := waterLevel(st), 0.0
 	alpha := uint8(180)
 	if base == "bubble_column" {
 		alpha = 165
@@ -218,6 +218,7 @@ func waterModel(st model.BlockState, base string) blockModel {
 	if still == nil {
 		return blockModel{}
 	}
+	h = waterHeightFromLevel(level)
 	tex := still
 	if level > 0 && base == "water" {
 		if flow := waterFlowTexture(); flow != nil {
@@ -225,44 +226,22 @@ func waterModel(st model.BlockState, base string) blockModel {
 		}
 	}
 	if h < 1-1e-6 {
-		rows := clampInt(int(math.Round(h*16)), 1, 16)
-		tex = cropResample(tex, 0, 0, 16, rows)
+		tex = cropResample(tex, 0, 0, 16, clampInt(int(math.Round(h*16)), 1, 16))
 	}
 	key := "water:" + base + ":" + strconv.Itoa(level)
 	if tex != still && level == 0 {
 		key = "water:" + base
 	}
-	faces := [6]*Texture{tex, tex, tex, tex, tex, tex}
-	return blockModel{
-		boxes:    []Box{{0, 0, 0, 1, h, 1}},
-		shapeKey: key,
-		tex:      BlockTextures{Parts: [][6]*Texture{faces}},
-	}
+	faces := fillFaces(tex)
+	return blockModel{boxes: []Box{{0, 0, 0, 1, h, 1}}, shapeKey: key, tex: BlockTextures{Parts: [][6]*Texture{faces}}}
 }
 func lavaModel() blockModel {
-	tex := loadOfficial("lava_still", tintNone, 0)
-	var faces [6]*Texture
-	for i := range faces {
-		faces[i] = tex
-	}
+	faces := fillFaces(loadOfficial("lava_still", tintNone, 0))
 	m := blockModel{boxes: fullBoxes, shapeKey: "lava", tex: BlockTextures{Parts: [][6]*Texture{faces}}}
 	m.fullOpaque = opaqueFaces("lava", faces)
 	return m
 }
 
-func shadeForNormal(n vec3) float64 {
-	switch faceIndexFromNormal(n) {
-	case 0:
-		return 0.86
-	case 1:
-		return 0.70
-	case 2:
-		return 1.0
-	case 3:
-		return 0.55
-	case 4:
-		return 0.94
-	default:
-		return 0.78
-	}
-}
+var faceShade = [6]float64{0.86, 0.70, 1.0, 0.55, 0.94, 0.78}
+
+func shadeForNormal(n vec3) float64 { return faceShade[faceIndexFromNormal(n)] }

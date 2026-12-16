@@ -34,8 +34,7 @@ internal/modres   运行时 mods 扫描 + 版本官方资源/模型 JSON/实体�
 internal/gamedata 版本清单、镜像/官方源下载与版本文件夹解压管理
 internal/render   场景/AO/投影四边形/软件光栅器/拾取/贴图与方块模型
 internal/screen   Lobe MyGo 界面与输入状态（Host/Store 注入，可无头测试）
-internal/mcnames  中文方块名；internal/analysis 统计；internal/sample 示例
-tools/            示例生成、文档截图
+internal/mcnames  中文方块名
 ```
 
 依赖单向：`screen → editor → formats → model/nbt`，`screen → render → model/modres`，`mcnames → modres`。
@@ -46,8 +45,6 @@ tools/            示例生成、文档截图
 go build -ldflags "-H windowsgui" -o bin/litecat.exe ./cmd/litecat
 ./bin/litecat.exe samples/cottage.litematic
 go test ./...
-go run ./tools/genfixtures      # 重新生成 samples/*
-go run ./tools/genscreenshots   # 重新生成 docs/images/*
 ```
 
 示例：`samples/cottage.*`（四种格式小屋）。本地 `example/` 真实投影与 `mods/` 模组 jar 不纳入 Git；对应测试在目录缺失时自动跳过。

@@ -9,7 +9,6 @@ import (
 	"litecat/internal/gamedata"
 	"litecat/internal/model"
 	"litecat/internal/render"
-	"math"
 	"path/filepath"
 	"strings"
 	"time"
@@ -21,11 +20,19 @@ func choose[T any](cond bool, a, b T) T {
 	}
 	return b
 }
-func when(cond bool, fn func()) {
+func when(cond bool, fn func()) ui.Element {
 	if cond {
 		fn()
 	}
+	return ui.Element{}
 }
+func do(steps ...func()) ui.Element {
+	for _, step := range steps {
+		step()
+	}
+	return ui.Element{}
+}
+func mount(_ ...ui.Element) {}
 
 type Host interface {
 	OpenFileDialog() (string, error)
@@ -42,72 +49,56 @@ type ToastSpec struct {
 	Type        feedback.ToastType
 }
 
-const (
-	dragNone = iota
-	dragOrbit
-	dragPan
-)
+const dragNone, dragOrbit, dragPan = iota, iota + 1, iota + 2
 
 type LayerMode int
 
-const (
-	LayerAll LayerMode = iota
-	LayerSingle
-	LayerBelow
-	LayerAbove
-)
+const LayerAll, LayerSingle, LayerBelow, LayerAbove = LayerMode(iota), LayerMode(iota + 1), LayerMode(iota + 2), LayerMode(iota + 3)
 
 type State struct {
-	App                                                                                 *editor.App
-	Host                                                                                Host
-	Store                                                                               editor.Store
-	Camera, orbitCamera                                                                 render.Camera
-	LayerMode                                                                           LayerMode
-	Query, LastAction                                                                   string
-	spectatorSpeed                                                                      float64
-	lastSpectator                                                                       time.Time
-	ExportFormat                                                                        model.Format
-	BlockEditOpen                                                                       bool
-	SelectedEntity                                                                      *EntityRef
-	ActiveEntity, paletteTab, EntityQuery                                               string
-	EntityEditOpen                                                                      bool
-	entityEditID, entityEditErr                                                         string
-	entityEditNums                                                                      [5]string
-	blockEditName, blockEditNewKey, blockEditNewValue, blockEditErr                     string
-	blockEditProps                                                                      []*blockEditProp
-	scene                                                                               *render.Scene
-	sceneDoc                                                                            *model.Document
-	sceneFilter                                                                         render.LayerFilter
-	frame                                                                               render.Frame
-	signLayouts                                                                         map[signLayoutKey]*ui.TextLayout
-	Hover                                                                               *render.Hit
-	Toasts                                                                              []ToastSpec
-	spectatorFocusPending, spectatorLockPending, pointerLocked, pointerSeen, ExportOpen bool
-	frameValid, sceneDirty, dragActive, pressMoved, needsFrame                          bool
-	Layer, dragMode, dragButton, frameW, frameH                                         int
-	pointerX, pointerY, pressX, pressY, lastX, lastY                                    float32
-	scenePix                                                                            *image.RGBA
-	sceneBm                                                                             *ui.Bitmap
-	raster                                                                              render.Renderer
-	Versions                                                                            *gamedata.Manager
-	Version                                                                             string
-	versionInstalled                                                                    []string
-	versionManifest                                                                     []gamedata.VersionInfo
-	versionPick, versionSource, versionStatus                                           string
-	versionBusy, versionFetching, versionMenuOpen                                       bool
-	versionEvents                                                                       chan versionEvent
-	paletteItems                                                                        []paletteItem
-	paletteKey                                                                          string
+	App                                                                  *editor.App
+	Host                                                                 Host
+	Store                                                                editor.Store
+	Camera, orbitCamera                                                  render.Camera
+	LayerMode                                                            LayerMode
+	spectatorSpeed                                                       float64
+	lastSpectator                                                        time.Time
+	ExportFormat                                                         model.Format
+	SelectedEntity                                                       *EntityRef
+	entityEditNums                                                       [5]string
+	blockEditProps                                                       []*blockEditProp
+	scene                                                                *render.Scene
+	sceneDoc                                                             *model.Document
+	sceneFilter                                                          render.LayerFilter
+	frame                                                                render.Frame
+	signLayouts                                                          map[signLayoutKey]*ui.TextLayout
+	Hover                                                                *render.Hit
+	Toasts                                                               []ToastSpec
+	scenePix                                                             *image.RGBA
+	sceneBm                                                              *ui.Bitmap
+	raster                                                               render.Renderer
+	Versions                                                             *gamedata.Manager
+	versionEvents                                                        chan versionEvent
+	versionInstalled                                                     []string
+	versionManifest                                                      []gamedata.VersionInfo
+	paletteItems                                                         []paletteItem
+	Query, LastAction, ActiveEntity, paletteTab, EntityQuery, paletteKey string
+	entityEditID, entityEditErr, blockEditName, blockEditNewKey          string
+	blockEditNewValue, blockEditErr, Version, versionPick                string
+	versionSource, versionStatus                                         string
+	BlockEditOpen, EntityEditOpen, ExportOpen, frameValid, sceneDirty    bool
+	dragActive, pressMoved, needsFrame, versionBusy, versionFetching     bool
+	versionMenuOpen, spectatorFocusPending, spectatorLockPending         bool
+	pointerLocked, pointerSeen                                           bool
+	Layer, dragMode, dragButton, frameW, frameH                          int
+	pointerX, pointerY, pressX, pressY, lastX, lastY                     float32
 }
 
 func NewState(app *editor.App, store editor.Store, host Host) *State {
-	if app == nil {
-		app = editor.New(nil, "")
-	}
+	when(app == nil, func() { app = editor.New(nil, "") })
 	store = choose[editor.Store](store == nil, editor.OSStore{}, store)
 	s := &State{App: app, Store: store, Host: host, Camera: render.DefaultCamera(), ExportFormat: model.FormatLitematic}
-	s.syncAfterLoad()
-	s.UseVersionManager(gamedata.NewManager(gamedata.DefaultDir()))
+	do(func() { s.syncAfterLoad() }, func() { s.UseVersionManager(gamedata.NewManager(gamedata.DefaultDir())) })
 	return s
 }
 func (s *State) hasDoc() bool      { return s.App != nil && s.App.Doc != nil }
@@ -122,37 +113,32 @@ func (s *State) syncAfterLoad() {
 	s.Camera, s.orbitCamera, s.spectatorSpeed, s.lastSpectator, s.spectatorFocusPending, s.spectatorLockPending, s.pointerLocked, s.pointerSeen, s.LayerMode, s.Query, s.Hover, s.dragActive, s.dragMode, s.scene, s.signLayouts, s.frameValid, s.sceneDirty, s.needsFrame, s.LastAction, s.Layer = render.DefaultCamera(), render.DefaultCamera(), 0, time.Time{}, false, false, false, false, LayerAll, "", nil, false, dragNone, nil, nil, false, true, true, "", 0
 	s.BlockEditOpen, s.blockEditName, s.blockEditNewKey, s.blockEditNewValue, s.blockEditErr, s.blockEditProps = false, "", "", "", "", nil
 	s.SelectedEntity, s.EntityEditOpen, s.entityEditErr, s.EntityQuery = nil, false, "", ""
-	when(s.hasDoc(), func() {
+	if s.hasDoc() {
 		b := s.bounds()
 		s.Layer = choose(b.Valid, clampInt(topmostNonEmptyLayer(s.App.Doc), 0, max(b.Size().Y-1, 0)), 0)
 		s.ExportFormat = s.App.Doc.Format
-	})
+	}
 	s.ExportFormat = choose(s.ExportFormat == "", model.FormatLitematic, s.ExportFormat)
 }
 func (s *State) toast(title, desc string, typ feedback.ToastType) {
 	s.Toasts = append(s.Toasts, ToastSpec{Title: title, Desc: desc, Type: typ})
 }
 func (s *State) setBrush(st model.BlockState) {
-	s.App.SetActiveBlock(st.Clone())
-	s.LastAction = "画笔已设为 " + blockLabel(st)
-	s.needsFrame = true
+	do(func() { s.App.SetActiveBlock(st.Clone()) }, func() { s.LastAction = "画笔已设为 " + blockLabel(st) }, func() { s.needsFrame = true })
 }
 func (s *State) invalidateScene() {
 	s.scene, s.signLayouts, s.frameValid, s.sceneDirty, s.Hover, s.needsFrame = nil, nil, false, true, nil, true
 }
 func (s *State) invalidateCamera() { s.frameValid, s.sceneDirty, s.needsFrame = false, true, true }
 func topmostNonEmptyLayer(doc *model.Document) int {
+	top := 0
 	if doc == nil {
-		return 0
+		return top
 	}
 	b := doc.Bounds()
-	if !b.Valid {
-		return 0
-	}
-	top := 0
 	for _, r := range doc.Regions {
-		layerStride := r.Size.X * r.Size.Z
-		if r.Volume() == 0 || len(r.Palette) == 0 || layerStride <= 0 {
+		stride := r.Size.X * r.Size.Z
+		if !b.Valid || r.Volume() == 0 || len(r.Palette) == 0 || stride <= 0 {
 			continue
 		}
 		air := make([]bool, len(r.Palette))
@@ -160,26 +146,25 @@ func topmostNonEmptyLayer(doc *model.Document) int {
 			air[i] = st.IsAir()
 		}
 		for idx, pidx := range r.Blocks {
-			idx2 := min(int(pidx), len(air)-1)
-			isAir := choose(int(pidx) < len(air), air[idx2], air[0])
-			top = choose(isAir, top, max(top, r.Origin.Y+idx/layerStride-b.Min.Y))
+			i := int(pidx)
+			mount(when(i >= len(air), func() { i = 0 }), when(!air[i], func() { top = max(top, r.Origin.Y+idx/stride-b.Min.Y) }))
 		}
 	}
 	return top
 }
 func (s *State) layerCount() int { b := s.bounds(); return choose(b.Valid, b.Size().Y, 0) }
 func (s *State) layerFilter() render.LayerFilter {
-	b := s.bounds()
-	m := s.LayerMode
+	b, m := s.bounds(), s.LayerMode
 	y := b.Min.Y + clampInt(s.Layer, 0, max(b.Size().Y-1, 0))
-	enabled := (m == LayerSingle || m == LayerBelow || m == LayerAbove) && s.hasGeometry() && b.Size().Y > 0
-	return choose(enabled, render.LayerFilter{Enabled: true, YMin: choose(m == LayerBelow, b.Min.Y, y), YMax: choose(m == LayerAbove, b.Max.Y, y)}, render.LayerFilter{})
+	on := m != LayerAll && s.hasGeometry() && b.Size().Y > 0
+	return choose(on, render.LayerFilter{Enabled: true, YMin: choose(m == LayerBelow, b.Min.Y, y), YMax: choose(m == LayerAbove, b.Max.Y, y)}, render.LayerFilter{})
 }
 func (s *State) setLayerMode(mode LayerMode) {
 	when(s.LayerMode != mode, func() { s.LayerMode = mode; s.invalidateScene() })
 }
 func (s *State) layerWorldY() int {
-	return choose(s.bounds().Valid, s.bounds().Min.Y+clampInt(s.Layer, 0, max(s.bounds().Size().Y-1, 0)), 0)
+	b := s.bounds()
+	return choose(b.Valid, b.Min.Y+clampInt(s.Layer, 0, max(b.Size().Y-1, 0)), 0)
 }
 func (s *State) OpenViaHost() {
 	if s.Host == nil {
@@ -204,17 +189,17 @@ func (s *State) OpenPath(path string) error {
 	}
 	s.syncAfterLoad()
 	b := s.bounds()
-	size := b.Size()
-	entityDesc := choose(s.App.Doc.EntityCount() > 0, fmt.Sprintf(" · %d 个实体", s.App.Doc.EntityCount()), "")
-	desc := choose(b.Valid, fmt.Sprintf("%s · %d × %d × %d · %s 个方块%s", s.App.Doc.Format.Label(), size.X, size.Y, size.Z, formatCount(s.App.Doc.NonAirCount()), entityDesc), "文件中没有可显示的方块")
+	size, doc := b.Size(), s.App.Doc
+	entityDesc := choose(doc.EntityCount() > 0, fmt.Sprintf(" · %d 个实体", doc.EntityCount()), "")
+	desc := choose(b.Valid, fmt.Sprintf("%s · %d × %d × %d · %s 个方块%s", doc.Format.Label(), size.X, size.Y, size.Z, formatCount(doc.NonAirCount()), entityDesc), "文件中没有可显示的方块")
 	s.toast("已打开 "+filepath.Base(path), desc, choose(b.Valid, feedback.ToastSuccess, feedback.ToastWarning))
 	return nil
 }
 func (s *State) suggestedName(format model.Format) string {
 	base := "project"
-	when(s.hasDoc(), func() {
+	if s.hasDoc() {
 		base = choose(s.App.Path != "", strings.TrimSuffix(filepath.Base(s.App.Path), filepath.Ext(s.App.Path)), choose(s.App.Doc.Name != "", s.App.Doc.Name, base))
-	})
+	}
 	return base + format.Ext()
 }
 func (s *State) ExportViaHost(format model.Format) {
@@ -229,8 +214,7 @@ func (s *State) ExportViaHost(format model.Format) {
 	if strings.TrimSpace(path) == "" {
 		return
 	}
-	path += choose(model.FormatFromPath(path) == "", format.Ext(), "")
-	_, _ = s.SavePath(path, format)
+	do(func() { path += choose(model.FormatFromPath(path) == "", format.Ext(), "") }, func() { _, _ = s.SavePath(path, format) })
 }
 func (s *State) SavePath(path string, format model.Format) (editor.SaveResult, error) {
 	res, err := s.App.SaveTo(s.Store, path, format)
@@ -268,44 +252,43 @@ func (s *State) resetCamera() {
 	s.invalidateCamera()
 }
 func (s *State) topView() {
-	s.Camera, s.Hover = render.Camera{Yaw: 0, Pitch: 1.35, Zoom: 1}, nil
-	s.invalidateCamera()
+	do(func() { s.Camera, s.Hover = render.Camera{Yaw: 0, Pitch: 1.35, Zoom: 1}, nil }, s.invalidateCamera)
 }
 func (s *State) panContent(dx, dy float64) {
-	s.Camera.PanX, s.Camera.PanY = math.Max(-4000, math.Min(4000, s.Camera.PanX+dx)), math.Max(-4000, math.Min(4000, s.Camera.PanY+dy))
-	s.Hover = nil
+	s.Camera.PanX, s.Camera.PanY, s.Hover = clampF(s.Camera.PanX+dx, -4000, 4000), clampF(s.Camera.PanY+dy, -4000, 4000), nil
 	s.invalidateCamera()
 }
 func (s *State) zoomBy(factor float64) {
-	when(s.Camera.Spectator, func() { s.adjustSpectatorSpeed(factor) })
-	when(!s.Camera.Spectator, func() { s.Camera.Zoom = math.Max(0.05, math.Min(128, s.Camera.Zoom*factor)); s.invalidateCamera() })
+	if s.Camera.Spectator {
+		s.adjustSpectatorSpeed(factor)
+		return
+	}
+	do(func() { s.Camera.Zoom = clampF(s.Camera.Zoom*factor, 0.05, 128) }, func() { s.invalidateCamera() })
 }
 func (s *State) zoomAt(factor float64, x, y, w, h float32) {
 	if !s.hasGeometry() || factor <= 0 || w <= 0 || h <= 0 || s.Camera.Spectator {
 		return
 	}
-	newZoom := math.Max(0.05, math.Min(128, s.Camera.Zoom*factor))
+	newZoom := clampF(s.Camera.Zoom*factor, 0.05, 128)
 	actual := newZoom / s.Camera.Zoom
 	if actual == 1 {
 		return
 	}
-	rx := float64(x) - float64(w)/2 - s.Camera.PanX
-	ry := float64(y) - float64(h)/2 - s.Camera.PanY
-	s.Camera.PanX, s.Camera.PanY = s.Camera.PanX+rx*(1-actual), s.Camera.PanY+ry*(1-actual)
-	s.Camera.Zoom = newZoom
-	s.Camera = s.Camera.Clamp()
-	s.invalidateCamera()
+	rx, ry := float64(x)-float64(w)/2-s.Camera.PanX, float64(y)-float64(h)/2-s.Camera.PanY
+	do(func() { s.Camera.PanX, s.Camera.PanY = s.Camera.PanX+rx*(1-actual), s.Camera.PanY+ry*(1-actual) }, func() { s.Camera.Zoom = newZoom }, func() { s.Camera = s.Camera.Clamp() }, func() { s.invalidateCamera() })
 }
 func (s *State) ensureFrame(dipW, dipH int) {
 	if !s.hasGeometry() || dipW < 8 || dipH < 8 {
 		s.frameValid = false
 		return
 	}
-	when(s.bounds().Size().Y > 0, func() { s.Layer = clampInt(s.Layer, 0, s.bounds().Size().Y-1) })
+	if b := s.bounds(); b.Valid && b.Size().Y > 0 {
+		s.Layer = clampInt(s.Layer, 0, b.Size().Y-1)
+	}
 	filter := s.layerFilter()
-	when(s.scene == nil || s.sceneDoc != s.App.Doc || s.sceneFilter != filter, func() {
+	if s.scene == nil || s.sceneDoc != s.App.Doc || s.sceneFilter != filter {
 		s.scene, s.sceneDoc, s.sceneFilter, s.frameValid, s.sceneDirty = render.BuildScene(s.App.Doc, filter), s.App.Doc, filter, false, true
-	})
+	}
 	if !s.frameValid || s.frameW != dipW || s.frameH != dipH {
 		s.frame = render.Frame{Projection: render.BuildProjection(s.bounds(), s.Camera, dipW, dipH, 1), Truncated: s.scene != nil && s.scene.Truncated}
 		s.frameW, s.frameH, s.frameValid, s.sceneDirty = dipW, dipH, true, true
@@ -320,10 +303,10 @@ func (s *State) pickAt(x, y float32) (render.Hit, bool) {
 func (s *State) updateHover(x, y float32) {
 	hit, ok := s.pickAt(x, y)
 	if ok {
-		when(s.Hover == nil || s.Hover.Region != hit.Region || s.Hover.World != hit.World || s.Hover.Face != hit.Face, func() { s.Hover = &hit; s.needsFrame = true })
+		when(s.Hover == nil || s.Hover.Region != hit.Region || s.Hover.World != hit.World || s.Hover.Face != hit.Face, func() { s.Hover, s.needsFrame = &hit, true })
 		return
 	}
-	when(s.Hover != nil, func() { s.Hover = nil; s.needsFrame = true })
+	when(s.Hover != nil, func() { s.Hover, s.needsFrame = nil, true })
 }
 func (s *State) applyClick(button int, x, y float32) {
 	if !s.hasGeometry() || !s.frameValid {
@@ -343,57 +326,49 @@ func (s *State) applyClick(button int, x, y float32) {
 	}
 	loc := hit.Local
 	sel := func() { s.App.SelectAt(hit.Region, loc.X, loc.Y, loc.Z) }
+	done := func(n int, err error, title, msg string) {
+		if err != nil {
+			s.toast(title, err.Error(), feedback.ToastWarning)
+		} else if n > 0 {
+			do(sel, func() { s.invalidateScene() }, func() { s.LastAction = msg })
+		}
+	}
 	switch s.App.Tool {
 	case editor.ToolSelect:
 		sel()
 		s.LastAction = "已选中 " + blockLabel(hit.State)
 	case editor.ToolPaint:
-		when(s.App.PaintAt(hit.Region, loc.X, loc.Y, loc.Z) > 0, func() { sel(); s.invalidateScene(); s.LastAction = "已替换为 " + blockLabel(s.App.ActiveBlock) })
+		done(s.App.PaintAt(hit.Region, loc.X, loc.Y, loc.Z), nil, "", "已替换为 "+blockLabel(s.App.ActiveBlock))
 	case editor.ToolPlace:
 		n, err := s.App.PlaceAt(hit.Region, loc.X, loc.Y, loc.Z, hit.Face)
 		if err != nil {
 			s.toast("无法放置", err.Error(), feedback.ToastWarning)
 		} else if n > 0 {
 			target := loc.Add(hit.Face)
-			s.App.SelectAt(hit.Region, target.X, target.Y, target.Z)
-			s.invalidateScene()
-			s.LastAction = "已放置 " + blockLabel(s.App.ActiveBlock)
+			do(func() { s.App.SelectAt(hit.Region, target.X, target.Y, target.Z) }, func() { s.invalidateScene() }, func() { s.LastAction = "已放置 " + blockLabel(s.App.ActiveBlock) })
 		}
 	case editor.ToolFill:
 		n, err := s.App.FillAt(hit.Region, loc.X, loc.Y, loc.Z)
-		if err != nil {
-			s.toast("无法填充", err.Error(), feedback.ToastWarning)
-		} else if n > 0 {
-			sel()
-			s.invalidateScene()
-			s.LastAction = fmt.Sprintf("已填充 %d 个方块", n)
-		}
+		done(n, err, "无法填充", fmt.Sprintf("已填充 %d 个方块", n))
 	case editor.ToolErase:
 		if n := s.App.EraseAt(hit.Region, loc.X, loc.Y, loc.Z); n > 0 {
-			when(s.App.Selected != nil && s.App.Selected.World == hit.World, s.App.ClearSelection)
-			s.invalidateScene()
-			s.LastAction = "已擦除方块"
+			mount(when(s.App.Selected != nil && s.App.Selected.World == hit.World, s.App.ClearSelection), do(func() { s.invalidateScene() }, func() { s.LastAction = "已擦除方块" }))
 		}
 	case editor.ToolEyedropper:
 		when(s.App.PickActiveAt(hit.Region, loc.X, loc.Y, loc.Z), func() { s.eyedrop(hit) })
 	case editor.ToolPlaceEntity:
-		target := hit.World.Add(hit.Face)
-		id := model.CanonicalEntityID(s.ActiveEntity)
+		target, id := hit.World.Add(hit.Face), model.CanonicalEntityID(s.ActiveEntity)
 		if id == "" {
 			s.toast("无法放置实体", "请先在左侧实体列表选择要放置的实体", feedback.ToastWarning)
 			return
 		}
 		if idx, ok := s.App.AddEntity(hit.Region, id, [3]float64{float64(target.X) + 0.5, float64(target.Y), float64(target.Z) + 0.5}, 0, 0); ok {
-			s.SelectedEntity = &EntityRef{Region: hit.Region, Index: idx}
-			s.App.ClearSelection()
-			s.invalidateScene()
-			s.LastAction = "已放置实体 " + entityLabel(id)
+			do(func() { s.SelectedEntity = &EntityRef{Region: hit.Region, Index: idx} }, func() { s.App.ClearSelection() }, func() { s.invalidateScene() }, func() { s.LastAction = "已放置实体 " + entityLabel(id) })
 		}
 	}
 }
 func (s *State) eyedrop(hit render.Hit) {
-	s.App.SelectAt(hit.Region, hit.Local.X, hit.Local.Y, hit.Local.Z)
-	s.LastAction = "已吸取 " + blockLabel(s.App.ActiveBlock)
-	s.needsFrame = true
+	do(func() { s.App.SelectAt(hit.Region, hit.Local.X, hit.Local.Y, hit.Local.Z) }, func() { s.LastAction = "已吸取 " + blockLabel(s.App.ActiveBlock) }, func() { s.needsFrame = true })
 }
-func clampInt(v, lo, hi int) int { return max(lo, min(hi, v)) }
+func clampInt(v, lo, hi int) int       { return max(lo, min(hi, v)) }
+func clampF(v, lo, hi float64) float64 { return max(lo, min(hi, v)) }

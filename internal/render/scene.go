@@ -108,6 +108,13 @@ type waterCell struct {
 	height float64
 }
 
+func waterLevelOf(st model.BlockState) (int, bool) {
+	if ns, base := splitBlockName(st.Name); ns == "minecraft" && base == "water" {
+		return waterLevel(st), true
+	}
+	return 0, false
+}
+
 func BuildScene(doc *model.Document, filter LayerFilter) *Scene {
 	scene := &Scene{}
 	if doc == nil {
@@ -174,12 +181,8 @@ scanOpaque:
 					if st.IsAir() {
 						continue
 					}
-					if ns, base := splitBlockName(st.Name); ns == "minecraft" && base == "water" {
-						lvl := waterLevel(st)
-						water[gridKey{int32(r.Origin.X + x), int32(wy), int32(r.Origin.Z + z)}] = waterCell{
-							level:  lvl,
-							height: waterHeightFromLevel(lvl),
-						}
+					if lvl, ok := waterLevelOf(st); ok {
+						water[gridKey{int32(r.Origin.X + x), int32(wy), int32(r.Origin.Z + z)}] = waterCell{level: lvl, height: waterHeightFromLevel(lvl)}
 					}
 					scanned++
 					if scanned > maxAOBlocks {
@@ -230,8 +233,7 @@ scanOpaque:
 			return waterCell{}, false
 		}
 		if nst, ok := documentBlock(w); ok {
-			if ns, base := splitBlockName(nst.Name); ns == "minecraft" && base == "water" {
-				lvl := waterLevel(nst)
+			if lvl, ok := waterLevelOf(nst); ok {
 				return waterCell{level: lvl, height: waterHeightFromLevel(lvl)}, true
 			}
 		}
@@ -259,10 +261,7 @@ scan:
 					if len(info.boxes) == 0 && len(info.quads) == 0 {
 						continue
 					}
-					isWater := false
-					if ns, base := splitBlockName(st.Name); ns == "minecraft" && base == "water" {
-						isWater = true
-					}
+					waterLvl, isWater := waterLevelOf(st)
 					world := model.Vec3{X: r.Origin.X + x, Y: wy, Z: r.Origin.Z + z}
 					var signLabel *VoxelSign
 					if (info.signFront.Valid || info.signBack.Valid) && len(r.BlockEntities) > 0 {
@@ -276,12 +275,10 @@ scan:
 					for bi, box := range info.boxes {
 						var mask uint8
 						boxAO := uint64(0)
+						onBoundary := [6]bool{box.X1 >= 1, box.X0 <= 0, box.Y1 >= 1, box.Y0 <= 0, box.Z1 >= 1, box.Z0 <= 0}
 						if isWater {
 							for fi, d := range faceDirs {
-								onBoundary := (fi == 0 && box.X1 >= 1) || (fi == 1 && box.X0 <= 0) ||
-									(fi == 2 && box.Y1 >= 1) || (fi == 3 && box.Y0 <= 0) ||
-									(fi == 4 && box.Z1 >= 1) || (fi == 5 && box.Z0 <= 0)
-								if onBoundary && neighborOpaque(world.Add(d)) {
+								if onBoundary[fi] && neighborOpaque(world.Add(d)) {
 									continue
 								}
 								hide := false
@@ -305,23 +302,14 @@ scan:
 							continue
 						}
 						for fi, d := range faceDirs {
-							onBoundary := (fi == 0 && box.X1 >= 1) || (fi == 1 && box.X0 <= 0) ||
-								(fi == 2 && box.Y1 >= 1) || (fi == 3 && box.Y0 <= 0) ||
-								(fi == 4 && box.Z1 >= 1) || (fi == 5 && box.Z0 <= 0)
-							visible := true
-							if onBoundary {
-								nw := world.Add(d)
-								if neighborOpaque(nw) {
-									visible = false
-								}
+							if onBoundary[fi] && neighborOpaque(world.Add(d)) {
+								continue
 							}
-							if visible {
-								mask |= 1 << uint(fi)
-								if opaque != nil && onBoundary {
-									boxAO |= uint64(faceAO(opaque, world, fi, box)) << (uint(fi) * 8)
-								} else {
-									boxAO |= uint64(0xFF) << (uint(fi) * 8)
-								}
+							mask |= 1 << uint(fi)
+							if opaque != nil && onBoundary[fi] {
+								boxAO |= uint64(faceAO(opaque, world, fi, box)) << (uint(fi) * 8)
+							} else {
+								boxAO |= uint64(0xFF) << (uint(fi) * 8)
 							}
 						}
 						masks[bi] = mask
@@ -352,12 +340,9 @@ scan:
 						})
 					}
 					var waterInfo *VoxelWater
-					if isWater {
-						lvl := waterLevel(st)
-						if lvl >= 1 && lvl <= 7 {
-							if turns := waterFlowTurns(world, lvl, waterAt); turns != 0 {
-								waterInfo = &VoxelWater{TopTurns: turns}
-							}
+					if isWater && waterLvl >= 1 && waterLvl <= 7 {
+						if turns := waterFlowTurns(world, waterLvl, waterAt); turns != 0 {
+							waterInfo = &VoxelWater{TopTurns: turns}
 						}
 					}
 					scene.Voxels = append(scene.Voxels, Voxel{
@@ -463,16 +448,7 @@ func faceAO(opaque map[gridKey]struct{}, world model.Vec3, fi int, box Box) uint
 	for ci := range 4 {
 		c := corners[ci]
 		var d1, d2 [3]int
-		if c[t1] > 0.5 {
-			d1[t1] = 1
-		} else {
-			d1[t1] = -1
-		}
-		if c[t2] > 0.5 {
-			d2[t2] = 1
-		} else {
-			d2[t2] = -1
-		}
+		d1[t1], d2[t2] = 2*int(c[t1]+0.5)-1, 2*int(c[t2]+0.5)-1
 		side1 := [3]int{front[0] + d1[0], front[1] + d1[1], front[2] + d1[2]}
 		side2 := [3]int{front[0] + d2[0], front[1] + d2[1], front[2] + d2[2]}
 		corner := [3]int{front[0] + d1[0] + d2[0], front[1] + d1[1] + d2[1], front[2] + d1[2] + d2[2]}

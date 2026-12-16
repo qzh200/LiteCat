@@ -145,51 +145,26 @@ type Projection struct {
 }
 
 func BuildProjection(bounds model.Bounds, cam Camera, dipW, dipH int, pixelScale float64) Projection {
-	if dipW <= 0 {
-		dipW = 1
-	}
-	if dipH <= 0 {
-		dipH = 1
-	}
+	dipW, dipH = max(dipW, 1), max(dipH, 1)
 	if pixelScale <= 0 {
 		pixelScale = 1
 	}
 	cam = cam.Clamp()
-	wPx := float64(dipW) * pixelScale
-	hPx := float64(dipH) * pixelScale
+	wPx, hPx := float64(dipW)*pixelScale, float64(dipH)*pixelScale
 	right, up, dir := cameraBasis(cam.Yaw, cam.Pitch)
+	p := Projection{Right: right, Up: up, Dir: dir, CenterX: wPx / 2, CenterY: hPx / 2, PixelScale: pixelScale, DIPWidth: float64(dipW), DIPHeight: float64(dipH), Width: int(math.Round(wPx)), Height: int(math.Round(hPx))}
 	if cam.Spectator {
 		focal := (hPx / 2) / math.Tan(SpectatorFOV/2)
 		if !(focal > 1e-6) {
 			focal = 1
 		}
-		eye := vec3{cam.Eye[0], cam.Eye[1], cam.Eye[2]}
-		return Projection{
-			Center:      eye,
-			Right:       right,
-			Up:          up,
-			Dir:         dir,
-			Scale:       focal,
-			CenterX:     wPx / 2,
-			CenterY:     hPx / 2,
-			PixelScale:  pixelScale,
-			DIPWidth:    float64(dipW),
-			DIPHeight:   float64(dipH),
-			Width:       int(math.Round(wPx)),
-			Height:      int(math.Round(hPx)),
-			Perspective: true,
-			Eye:         cam.Eye,
-			Focal:       focal,
-		}
+		p.Center, p.Scale, p.Perspective, p.Eye, p.Focal = vec3{cam.Eye[0], cam.Eye[1], cam.Eye[2]}, focal, true, cam.Eye, focal
+		return p
 	}
 	size := bounds.Size()
 	var center vec3
 	if bounds.Valid {
-		center = vec3{
-			float64(bounds.Min.X) + float64(size.X)/2,
-			float64(bounds.Min.Y) + float64(size.Y)/2,
-			float64(bounds.Min.Z) + float64(size.Z)/2,
-		}
+		center = vec3{float64(bounds.Min.X) + float64(size.X)/2, float64(bounds.Min.Y) + float64(size.Y)/2, float64(bounds.Min.Z) + float64(size.Z)/2}
 	}
 	extentX, extentY := 1.0, 1.0
 	if bounds.Valid {
@@ -197,12 +172,7 @@ func BuildProjection(bounds model.Bounds, cam Camera, dipW, dipH int, pixelScale
 		extentY = math.Sqrt(float64(size.X*size.X) + float64(size.Y*size.Y) + float64(size.Z*size.Z))
 	}
 	margin := 42 * pixelScale
-	if extentX < 1 {
-		extentX = 1
-	}
-	if extentY < 1 {
-		extentY = 1
-	}
+	extentX, extentY = max(extentX, 1), max(extentY, 1)
 	fit := math.Min((wPx-2*margin)/extentX, (hPx-2*margin)/extentY)
 	if !(fit > 0.001) {
 		fit = 1
@@ -215,30 +185,15 @@ func BuildProjection(bounds model.Bounds, cam Camera, dipW, dipH int, pixelScale
 	if bounds.Valid {
 		for _, dx := range []float64{-float64(size.X) / 2, float64(size.X) / 2} {
 			for _, dy := range []float64{-float64(size.Y) / 2, float64(size.Y) / 2} {
-				for _, dz := range []float64{-float64(size.Z) / 2, float64(size.Z) / 2} {
-					d := vec3{dx, dy, dz}.dot(dir)
-					if math.Abs(d)+1 > depthRadius {
-						depthRadius = math.Abs(d) + 1
-					}
-				}
+				depthRadius = math.Max(depthRadius, math.Abs(vec3{dx, dy, float64(size.Z) / 2}.dot(dir))+1)
+				depthRadius = math.Max(depthRadius, math.Abs(vec3{dx, dy, -float64(size.Z) / 2}.dot(dir))+1)
 			}
 		}
 	}
-	return Projection{
-		Center:      center,
-		Right:       right,
-		Up:          up,
-		Dir:         dir,
-		Scale:       scale,
-		CenterX:     wPx/2 + cam.PanX*pixelScale,
-		CenterY:     hPx/2 + cam.PanY*pixelScale,
-		PixelScale:  pixelScale,
-		DIPWidth:    float64(dipW),
-		DIPHeight:   float64(dipH),
-		Width:       int(math.Round(wPx)),
-		Height:      int(math.Round(hPx)),
-		DepthRadius: depthRadius,
-	}
+	p.Center, p.Scale, p.DepthRadius = center, scale, depthRadius
+	p.CenterX += cam.PanX * pixelScale
+	p.CenterY += cam.PanY * pixelScale
+	return p
 }
 func (p Projection) Project(x, y, z float64) (px, py, depth float64) {
 	if p.Perspective {
