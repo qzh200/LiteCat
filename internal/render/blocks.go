@@ -256,7 +256,6 @@ func lavaModel() blockModel {
 	return m
 }
 
-
 func shadeForNormal(n vec3) float64 {
 	switch faceIndexFromNormal(n) {
 	case 0:
