@@ -6,21 +6,20 @@ import (
 	"sort"
 )
 
-// Quad is one projected, camera-facing textured face ready for a GPU painter.
-// Pts are viewport-relative DIP coordinates in BL, BR, TR, TL order, matching
-// cubeFaces; AO uses the same corner order.
 type Quad struct {
 	Pts   [4][2]float64
 	Tex   *Texture
 	Shade float64
 	AO    [4]uint8
-	// World holds the 3D corners (BL, BR, TR, TL) so the screen-side
-	// perspective projective transform stays exact.
 	World [4][3]float64
+	Text  *TextQuad
+}
+type TextQuad struct {
+	Lines   [4]string
+	Color   uint32 // 0xRRGGBB
+	Glowing bool
 }
 
-// quadInFront reports whether any corner of a perspective quad is in front of
-// the camera. Orthographic projections have no near plane.
 func quadInFront(proj Projection, world [4][3]float64) bool {
 	if !proj.Perspective {
 		return true
@@ -34,14 +33,8 @@ func quadInFront(proj Projection, world [4][3]float64) bool {
 	return false
 }
 
-// MaxProjectedQuads caps the quads produced for one frame so huge schematics
-// stay interactive; the caller can show a simplified-display hint.
 const MaxProjectedQuads = 60_000
 
-// ProjectQuads builds painter-sorted, projected textured faces for a scene.
-// Voxels are sorted back-to-front by center depth, boxes within a voxel by
-// box depth, and cross-sprite blocks emit their two diagonal planes. The
-// second result reports whether the cap cut geometry off.
 func ProjectQuads(scene *Scene, proj Projection) ([]Quad, bool) {
 	if scene == nil || len(scene.Voxels) == 0 {
 		return nil, false
@@ -53,18 +46,13 @@ func ProjectQuads(scene *Scene, proj Projection) ([]Quad, bool) {
 			continue
 		}
 		sh := &scene.Shapes[v.ShapeID]
-		if sh.Cross {
-			quadCount += 2
-		} else {
-			maskBits := 0
-			for _, m := range sh.Masks {
-				maskBits += bitsCount8(m)
-			}
-			quadCount += maskBits + len(sh.Quads)
+		maskBits := 0
+		for _, m := range sh.Masks {
+			maskBits += bitsCount8(m)
 		}
+		quadCount += maskBits + len(sh.Quads)
 	}
 	quads := make([]Quad, 0, min(quadCount, MaxProjectedQuads))
-
 	type item struct {
 		idx   int
 		depth float64
@@ -84,7 +72,6 @@ func ProjectQuads(scene *Scene, proj Projection) ([]Quad, bool) {
 		}
 		return items[i].depth < items[j].depth
 	})
-
 	var visible [6]int
 	visibleCount := 0
 	for fi := range cubeFaces {
@@ -93,7 +80,6 @@ func ProjectQuads(scene *Scene, proj Projection) ([]Quad, bool) {
 			visibleCount++
 		}
 	}
-
 	project := func(x, y, z float64) [2]float64 {
 		dx, dy := proj.ProjectDIP(x, y, z)
 		return [2]float64{dx, dy}
@@ -105,7 +91,6 @@ func ProjectQuads(scene *Scene, proj Projection) ([]Quad, bool) {
 			b.Z0 + (b.Z1-b.Z0)*c[2],
 		}
 	}
-
 	type localPart struct {
 		isQuad bool
 		idx    int
@@ -120,34 +105,6 @@ func ProjectQuads(scene *Scene, proj Projection) ([]Quad, bool) {
 		}
 		shape := &scene.Shapes[v.ShapeID]
 		texSet := &scene.TexSets[v.TexSet]
-		if shape.Cross {
-			tex := texSet.face(0, 4)
-			if tex == nil {
-				continue
-			}
-			for _, plane := range crossPlanes {
-				var q Quad
-				q.Tex = tex
-				q.Shade = 0.96
-				q.AO = [4]uint8{3, 3, 3, 3}
-				for ci := range 4 {
-					x, y, z := float64(v.X)+plane[ci][0], float64(v.Y)+plane[ci][1], float64(v.Z)+plane[ci][2]
-					q.World[ci] = [3]float64{x, y, z}
-					q.Pts[ci] = project(x, y, z)
-				}
-				if !quadInFront(proj, q.World) {
-					continue
-				}
-				quads = append(quads, q)
-				if len(quads) >= MaxProjectedQuads {
-					truncated = true
-					return quads, truncated
-				}
-			}
-			continue
-		}
-
-		// Sort sub-boxes and flat model quads of one voxel back-to-front.
 		parts = parts[:0]
 		for bi := range shape.Boxes {
 			if bi < len(shape.Masks) && shape.Masks[bi] == 0 {
@@ -234,10 +191,6 @@ func ProjectQuads(scene *Scene, proj Projection) ([]Quad, bool) {
 			if mask == 0 {
 				continue
 			}
-			partIdx := 0
-			if bi < len(shape.BoxParts) {
-				partIdx = int(shape.BoxParts[bi])
-			}
 			faceCount := 6
 			if !proj.Perspective {
 				faceCount = visibleCount
@@ -250,7 +203,12 @@ func ProjectQuads(scene *Scene, proj Projection) ([]Quad, bool) {
 				if mask&(1<<uint(fi)) == 0 {
 					continue
 				}
-				tex := texSet.face(partIdx, fi)
+				tex := texSet.face(0, fi)
+				if v.Water != nil && fi == 2 && bi == 0 {
+					if rotated := waterFlowTurnsTex(int(v.Water.TopTurns)); rotated != nil {
+						tex = rotated
+					}
+				}
 				if tex == nil {
 					continue
 				}
@@ -288,10 +246,51 @@ func ProjectQuads(scene *Scene, proj Projection) ([]Quad, bool) {
 				}
 			}
 		}
+		if v.Sign != nil && len(quads) < MaxProjectedQuads {
+			emitSignText := func(plane SignPlane, label SignFaceText) []Quad {
+				if !plane.Valid || !label.hasText() {
+					return quads
+				}
+				tl := [3]float64{float64(v.X) + plane.TL[0], float64(v.Y) + plane.TL[1], float64(v.Z) + plane.TL[2]}
+				tr := [3]float64{float64(v.X) + plane.TR[0], float64(v.Y) + plane.TR[1], float64(v.Z) + plane.TR[2]}
+				bl := [3]float64{float64(v.X) + plane.BL[0], float64(v.Y) + plane.BL[1], float64(v.Z) + plane.BL[2]}
+				right := vec3{tr[0] - tl[0], tr[1] - tl[1], tr[2] - tl[2]}
+				up := vec3{tl[0] - bl[0], tl[1] - bl[1], tl[2] - bl[2]}
+				normal := right.cross(up)
+				center := vec3{tl[0], tl[1], tl[2]}.
+					add(right.scale(0.5)).
+					sub(up.scale(0.5))
+				if proj.Perspective {
+					toEye := vec3{proj.Eye[0], proj.Eye[1], proj.Eye[2]}.sub(center)
+					if normal.dot(toEye) <= 1e-6 {
+						return quads
+					}
+				} else if normal.dot(proj.Dir) <= 1e-6 {
+					return quads
+				}
+				br := [3]float64{tr[0] + bl[0] - tl[0], tr[1] + bl[1] - tl[1], tr[2] + bl[2] - tl[2]}
+				corners := [4][3]float64{bl, br, tr, tl}
+				var q Quad
+				q.Text = &TextQuad{Lines: label.Lines, Color: label.Color, Glowing: label.Glowing}
+				for ci := range 4 {
+					q.World[ci] = corners[ci]
+					q.Pts[ci] = project(corners[ci][0], corners[ci][1], corners[ci][2])
+				}
+				if !quadInFront(proj, q.World) {
+					return quads
+				}
+				if len(quads) >= MaxProjectedQuads {
+					truncated = true
+					return quads
+				}
+				return append(quads, q)
+			}
+			quads = emitSignText(shape.SignFront, v.Sign.Front)
+			quads = emitSignText(shape.SignBack, v.Sign.Back)
+		}
 	}
 	return quads, truncated
 }
-
 func bitsCount8(v uint8) int {
 	n := 0
 	for v != 0 {
@@ -300,11 +299,6 @@ func bitsCount8(v uint8) int {
 	}
 	return n
 }
-
-// ShadedImage bakes face directional shading and corner ambient occlusion
-// into a 16x16 RGBA tile for textured-quad drawing. ao is in BL, BR, TR, TL
-// corner order; alpha is left untouched so cutout and translucent tiles keep
-// their shapes.
 func (t *Texture) ShadedImage(shade float64, ao [4]uint8) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
 	aTL, aTR, aBL, aBR := float64(ao[3]), float64(ao[2]), float64(ao[0]), float64(ao[1])

@@ -1,32 +1,24 @@
 package render
 
 import (
-	"math"
-
 	"litecat/internal/model"
+	"math"
 )
 
-// Camera is a view camera: either an orthographic orbit camera around the
-// document bounds center, or a free-flying spectator camera in perspective.
 type Camera struct {
-	Yaw   float64 // radians around the Y axis
-	Pitch float64 // radians above the horizon
-	Zoom  float64 // multiplier over the auto-fit scale (1 = fit)
-	PanX  float64 // DIPs
-	PanY  float64 // DIPs
-
-	// Spectator switches to noclip free-flight perspective at Eye (world
-	// coordinates). Yaw/Pitch drive the look direction; Zoom/Pan are unused.
+	Yaw       float64 // radians around the Y axis
+	Pitch     float64 // radians above the horizon
+	Zoom      float64 // multiplier over the auto-fit scale (1 = fit)
+	PanX      float64 // DIPs
+	PanY      float64 // DIPs
 	Spectator bool
 	Eye       [3]float64
 }
 
-// DefaultCamera looks from the +X/+Z octant down at the model.
 func DefaultCamera() Camera {
 	return Camera{Yaw: math.Pi / 4, Pitch: 0.62, Zoom: 1}
 }
 
-// SpectatorFOV is the vertical field of view of spectator mode, in radians.
 const SpectatorFOV = 70 * math.Pi / 180
 
 func cameraBasis(yaw, pitch float64) (right, up, dir vec3) {
@@ -38,8 +30,6 @@ func cameraBasis(yaw, pitch float64) (right, up, dir vec3) {
 	up = dir.cross(right)
 	return right, up, dir
 }
-
-// Clamp keeps the camera in a usable range.
 func (c Camera) Clamp() Camera {
 	if c.Zoom <= 0 {
 		c.Zoom = 1
@@ -57,9 +47,6 @@ func (c Camera) Clamp() Camera {
 	}
 	return c
 }
-
-// EnterSpectator turns an orbit camera into a spectator camera placed outside
-// the bounds along the current orbit direction, looking at the bounds center.
 func (c Camera) EnterSpectator(bounds model.Bounds) Camera {
 	cam := c
 	cam.Spectator = true
@@ -84,15 +71,9 @@ func (c Camera) EnterSpectator(bounds model.Bounds) Camera {
 	cam.Eye = [3]float64{eye[0], eye[1], eye[2]}
 	return cam
 }
-
-// EyePosition returns the spectator camera position.
 func (c Camera) EyePosition() (x, y, z float64) {
 	return c.Eye[0], c.Eye[1], c.Eye[2]
 }
-
-// MoveSpectator moves the spectator camera by forward/strafe/rise world units.
-// Forward follows the full look direction (including pitch); strafe and rise
-// move along the camera's right vector and world +Y. There is no collision.
 func (c Camera) MoveSpectator(forward, strafe, rise float64) Camera {
 	if !c.Spectator {
 		return c
@@ -105,8 +86,6 @@ func (c Camera) MoveSpectator(forward, strafe, rise float64) Camera {
 	c.Eye = [3]float64{eye[0], eye[1], eye[2]}
 	return c
 }
-
-// ClampSpectatorEye keeps the free camera within margin blocks of the bounds.
 func (c Camera) ClampSpectatorEye(bounds model.Bounds, margin float64) Camera {
 	if !c.Spectator || !bounds.Valid {
 		return c
@@ -146,31 +125,25 @@ func (a vec3) normalize() (vec3, bool) {
 	return a.scale(1 / l), true
 }
 
-// Projection maps world space to device pixels for one frame.
 type Projection struct {
-	Center     vec3
-	Right      vec3
-	Up         vec3
-	Dir        vec3    // from the model center toward the camera
-	Scale      float64 // device pixels per block
-	CenterX    float64 // device pixels
-	CenterY    float64 // device pixels
-	PixelScale float64 // device pixels per DIP
-	DIPWidth   float64
-	DIPHeight  float64
-	Width      int
-	Height     int
-	// DepthRadius places ray origins safely in front of the model along Dir.
+	Center      vec3
+	Right       vec3
+	Up          vec3
+	Dir         vec3    // from the model center toward the camera
+	Scale       float64 // device pixels per block
+	CenterX     float64 // device pixels
+	CenterY     float64 // device pixels
+	PixelScale  float64 // device pixels per DIP
+	DIPWidth    float64
+	DIPHeight   float64
+	Width       int
+	Height      int
 	DepthRadius float64
-
-	// Perspective selects the spectator pinhole projection from Eye.
 	Perspective bool
 	Eye         [3]float64
 	Focal       float64 // device pixels per unit tangent (vertical FOV)
 }
 
-// BuildProjection computes an auto-fit orthographic projection for a viewport
-// measured in DIPs. pixelScale converts DIPs to device pixels.
 func BuildProjection(bounds model.Bounds, cam Camera, dipW, dipH int, pixelScale float64) Projection {
 	if dipW <= 0 {
 		dipW = 1
@@ -184,7 +157,6 @@ func BuildProjection(bounds model.Bounds, cam Camera, dipW, dipH int, pixelScale
 	cam = cam.Clamp()
 	wPx := float64(dipW) * pixelScale
 	hPx := float64(dipH) * pixelScale
-
 	right, up, dir := cameraBasis(cam.Yaw, cam.Pitch)
 	if cam.Spectator {
 		focal := (hPx / 2) / math.Tan(SpectatorFOV/2)
@@ -210,7 +182,6 @@ func BuildProjection(bounds model.Bounds, cam Camera, dipW, dipH int, pixelScale
 			Focal:       focal,
 		}
 	}
-
 	size := bounds.Size()
 	var center vec3
 	if bounds.Valid {
@@ -220,9 +191,6 @@ func BuildProjection(bounds model.Bounds, cam Camera, dipW, dipH int, pixelScale
 			float64(bounds.Min.Z) + float64(size.Z)/2,
 		}
 	}
-	// Use rotation-invariant extents so the model keeps a constant on-screen
-	// size while orbiting: horizontal max width is the XZ diagonal and
-	// vertical max height is the bounding-box diagonal over pitch.
 	extentX, extentY := 1.0, 1.0
 	if bounds.Valid {
 		extentX = math.Sqrt(float64(size.X*size.X) + float64(size.Z*size.Z))
@@ -272,8 +240,6 @@ func BuildProjection(bounds model.Bounds, cam Camera, dipW, dipH int, pixelScale
 		DepthRadius: depthRadius,
 	}
 }
-
-// Project returns device pixel coordinates and camera depth (larger = closer).
 func (p Projection) Project(x, y, z float64) (px, py, depth float64) {
 	if p.Perspective {
 		v := vec3{x - p.Eye[0], y - p.Eye[1], z - p.Eye[2]}
@@ -292,15 +258,10 @@ func (p Projection) Project(x, y, z float64) (px, py, depth float64) {
 	depth = v.dot(p.Dir)
 	return
 }
-
-// ProjectDIP returns DIP coordinates relative to the viewport.
 func (p Projection) ProjectDIP(x, y, z float64) (dx, dy float64) {
 	px, py, _ := p.Project(x, y, z)
 	return px / p.PixelScale, py / p.PixelScale
 }
-
-// RayFromDIP returns a world ray origin and normalized direction for a point
-// in viewport DIPs.
 func (p Projection) RayFromDIP(dipX, dipY float64) (origin, dir vec3, ok bool) {
 	sx := dipX * p.PixelScale
 	sy := dipY * p.PixelScale
@@ -318,21 +279,14 @@ func (p Projection) RayFromDIP(dipX, dipY float64) (origin, dir vec3, ok bool) {
 	}
 	rx := (sx - p.CenterX) / p.Scale
 	uy := -(sy - p.CenterY) / p.Scale
-	// Start in front of the whole model (not on the center plane) so the slab
-	// intersection always enters the bounds from outside and reports a face.
 	origin = p.Center.add(p.Right.scale(rx)).add(p.Up.scale(uy)).add(p.Dir.scale(p.DepthRadius))
 	dir, ok = p.Dir.scale(-1).normalize()
 	return origin, dir, ok
 }
-
-// CameraSpace returns a point's orthonormal camera-space coordinates relative
-// to the spectator eye: x along Right, y along Up, z forward distance.
 func (p Projection) CameraSpace(x, y, z float64) (xc, yc, zc float64) {
 	v := vec3{x - p.Eye[0], y - p.Eye[1], z - p.Eye[2]}
 	return v.dot(p.Right), v.dot(p.Up), -v.dot(p.Dir)
 }
-
-// Basis returns the camera's orthonormal right, up, and toward-camera dir.
 func (p Projection) Basis() (right, up, dir [3]float64) {
 	return [3]float64(p.Right), [3]float64(p.Up), [3]float64(p.Dir)
 }

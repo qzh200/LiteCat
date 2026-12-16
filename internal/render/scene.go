@@ -2,7 +2,6 @@ package render
 
 import "litecat/internal/model"
 
-// Face mask bits stored on each Shape box.
 const (
 	facePosX uint8 = 1 << iota
 	faceNegX
@@ -16,19 +15,36 @@ var faceDirs = [6]model.Vec3{
 	{X: 1}, {X: -1}, {Y: 1}, {Y: -1}, {Z: 1}, {Z: -1},
 }
 
-// Voxel is one visible block referencing a shared shape instance and texture
-// set in the Scene. AO packs four 2-bit ambient-occlusion levels per face
-// (bits 2*(face*4+corner)), matching cubeFaces corner order.
 type Voxel struct {
 	X, Y, Z int
 	TexSet  uint32
 	ShapeID uint32
 	AO      uint64
+	Sign    *VoxelSign
+	Water   *VoxelWater
+}
+type VoxelWater struct {
+	TopTurns uint8
+}
+type SignFaceText struct {
+	Lines   [4]string
+	Color   uint32 // 0xRRGGBB
+	Glowing bool
 }
 
-// BlockTextures holds the textures used by one block state. Parts[0] is the
-// default six-face cube set; later parts are extra per-box face sets (lever
-// base/handle, ladder faces). Extra holds standalone tiles for ModelQuads.
+func (t *SignFaceText) hasText() bool {
+	for _, line := range t.Lines {
+		if line != "" {
+			return true
+		}
+	}
+	return false
+}
+
+type VoxelSign struct {
+	Front SignFaceText
+	Back  SignFaceText
+}
 type BlockTextures struct {
 	Parts [][6]*Texture
 	Extra []*Texture
@@ -44,7 +60,6 @@ func (bt *BlockTextures) face(part, face int) *Texture {
 	}
 	return f[face]
 }
-
 func (bt *BlockTextures) extra(i int) *Texture {
 	if i < 0 || i >= len(bt.Extra) {
 		return nil
@@ -52,9 +67,6 @@ func (bt *BlockTextures) extra(i int) *Texture {
 	return bt.Extra[i]
 }
 
-// Scene is a culled snapshot of visible blocks for one document revision and
-// layer filter. Bounds is always the full document bounds so the camera stays
-// stable when a layer filter changes.
 type Scene struct {
 	Bounds    model.Bounds
 	Voxels    []Voxel
@@ -63,14 +75,9 @@ type Scene struct {
 	Truncated bool
 }
 
-// MaxSceneVoxels bounds memory and frame time on huge schematics.
 const MaxSceneVoxels = 300_000
-
-// maxAOBlocks caps the occupancy prepass for ambient occlusion so giant
-// schematics still open quickly (AO falls back to flat face lighting).
 const maxAOBlocks = 4_000_000
 
-// LayerFilter restricts visible and pickable blocks to a world-Y range.
 type LayerFilter struct {
 	Enabled    bool
 	YMin, YMax int // inclusive world Y
@@ -84,12 +91,11 @@ func (f LayerFilter) allows(y int) bool {
 }
 
 type gridKey struct{ x, y, z int32 }
+type waterCell struct {
+	level  int
+	height float64
+}
 
-// BuildScene culls hidden faces and interns shapes/textures for the current
-// layer filter. Non-full blocks (slabs, stairs, carpets, …) only cull boundary
-// faces against full opaque cubes, so their extra geometry stays visible.
-// Full-cube faces get classic voxel corner ambient occlusion from the opaque
-// occupancy of the visible layer range.
 func BuildScene(doc *model.Document, filter LayerFilter) *Scene {
 	scene := &Scene{}
 	if doc == nil {
@@ -100,15 +106,14 @@ func BuildScene(doc *model.Document, filter LayerFilter) *Scene {
 		return scene
 	}
 	docBounds := scene.Bounds
-
 	type blockInfo struct {
 		boxes      []Box
-		boxParts   []uint8
 		quads      []ModelQuad
 		shapeKey   string
 		fullOpaque bool
-		cross      bool
 		texSet     uint32
+		signFront  SignPlane
+		signBack   SignPlane
 	}
 	texIndex := map[string]uint32{}
 	infoCache := map[string]*blockInfo{}
@@ -120,11 +125,11 @@ func BuildScene(doc *model.Document, filter LayerFilter) *Scene {
 		model := buildBlockModel(st)
 		info := &blockInfo{
 			boxes:      model.boxes,
-			boxParts:   model.boxParts,
 			quads:      model.quads,
 			shapeKey:   model.shapeKey,
 			fullOpaque: model.fullOpaque,
-			cross:      model.cross,
+			signFront:  model.signFront,
+			signBack:   model.signBack,
 		}
 		if ts, ok := texIndex[key]; ok {
 			info.texSet = ts
@@ -137,10 +142,8 @@ func BuildScene(doc *model.Document, filter LayerFilter) *Scene {
 		infoCache[key] = info
 		return info
 	}
-
-	// Occupancy prepass for face culling and corner AO. Only blocks inside the
-	// active layer filter count, so slicing a layer also removes its shadows.
 	opaque := make(map[gridKey]struct{}, 4096)
+	water := map[gridKey]waterCell{}
 	aoEnabled := true
 	scanned := 0
 scanOpaque:
@@ -159,6 +162,13 @@ scanOpaque:
 					if st.IsAir() {
 						continue
 					}
+					if ns, base := splitBlockName(st.Name); ns == "minecraft" && base == "water" {
+						lvl := waterLevel(st)
+						water[gridKey{int32(r.Origin.X + x), int32(wy), int32(r.Origin.Z + z)}] = waterCell{
+							level:  lvl,
+							height: waterHeightFromLevel(lvl),
+						}
+					}
 					scanned++
 					if scanned > maxAOBlocks {
 						aoEnabled = false
@@ -173,8 +183,8 @@ scanOpaque:
 	}
 	if !aoEnabled {
 		opaque = nil
+		water = nil
 	}
-
 	documentBlock := func(w model.Vec3) (model.BlockState, bool) {
 		for _, r := range doc.Regions {
 			if !r.ContainsWorld(w) {
@@ -199,7 +209,22 @@ scanOpaque:
 		}
 		return false
 	}
-
+	waterAt := func(w model.Vec3) (waterCell, bool) {
+		if water != nil {
+			wc, ok := water[gridKey{int32(w.X), int32(w.Y), int32(w.Z)}]
+			return wc, ok
+		}
+		if !filter.allows(w.Y) || !docBounds.Contains(w) {
+			return waterCell{}, false
+		}
+		if nst, ok := documentBlock(w); ok {
+			if ns, base := splitBlockName(nst.Name); ns == "minecraft" && base == "water" {
+				lvl := waterLevel(nst)
+				return waterCell{level: lvl, height: waterHeightFromLevel(lvl)}, true
+			}
+		}
+		return waterCell{}, false
+	}
 	shapeIndex := map[string]uint32{}
 	truncated := false
 scan:
@@ -219,26 +244,19 @@ scan:
 						continue
 					}
 					info := infoFor(st)
-					if !info.cross && len(info.boxes) == 0 && len(info.quads) == 0 {
+					if len(info.boxes) == 0 && len(info.quads) == 0 {
 						continue
 					}
+					isWater := false
+					if ns, base := splitBlockName(st.Name); ns == "minecraft" && base == "water" {
+						isWater = true
+					}
 					world := model.Vec3{X: r.Origin.X + x, Y: wy, Z: r.Origin.Z + z}
-					if info.cross {
-						shapeID, ok := shapeIndex["cross"]
-						if !ok {
-							shapeID = uint32(len(scene.Shapes))
-							shapeIndex["cross"] = shapeID
-							scene.Shapes = append(scene.Shapes, Shape{Key: "cross", Cross: true})
+					var signLabel *VoxelSign
+					if (info.signFront.Valid || info.signBack.Valid) && len(r.Entities) > 0 {
+						if ent := r.EntityAt(x, y, z); ent != nil && ent.Sign != nil {
+							signLabel = signVoxelLabel(ent.Sign)
 						}
-						scene.Voxels = append(scene.Voxels, Voxel{
-							X: world.X, Y: world.Y, Z: world.Z,
-							TexSet: info.texSet, ShapeID: shapeID, AO: ^uint64(0),
-						})
-						if len(scene.Voxels) >= MaxSceneVoxels {
-							truncated = true
-							break scan
-						}
-						continue
 					}
 					masks := make([]uint8, len(info.boxes))
 					any := len(info.quads) > 0
@@ -246,6 +264,34 @@ scan:
 					for bi, box := range info.boxes {
 						var mask uint8
 						boxAO := uint64(0)
+						if isWater {
+							for fi, d := range faceDirs {
+								onBoundary := (fi == 0 && box.X1 >= 1) || (fi == 1 && box.X0 <= 0) ||
+									(fi == 2 && box.Y1 >= 1) || (fi == 3 && box.Y0 <= 0) ||
+									(fi == 4 && box.Z1 >= 1) || (fi == 5 && box.Z0 <= 0)
+								if onBoundary && neighborOpaque(world.Add(d)) {
+									continue
+								}
+								hide := false
+								if nw, ok := waterAt(world.Add(d)); ok {
+									switch fi {
+									case 2, 3:
+										hide = true
+									default:
+										hide = nw.height >= box.Y1-1e-6
+									}
+								}
+								if !hide {
+									mask |= 1 << uint(fi)
+								}
+							}
+							masks[bi] = mask
+							aoBits = ^uint64(0)
+							if mask != 0 {
+								any = true
+							}
+							continue
+						}
 						for fi, d := range faceDirs {
 							onBoundary := (fi == 0 && box.X1 >= 1) || (fi == 1 && box.X0 <= 0) ||
 								(fi == 2 && box.Y1 >= 1) || (fi == 3 && box.Y0 <= 0) ||
@@ -267,7 +313,6 @@ scan:
 							}
 						}
 						masks[bi] = mask
-						// Only full-size boxes use cell-aligned AO; sub-boxes keep flat light.
 						if isFullShape(info.boxes) {
 							aoBits = boxAO
 						} else {
@@ -286,18 +331,30 @@ scan:
 						shapeID = uint32(len(scene.Shapes))
 						shapeIndex[shapeKeyStr] = shapeID
 						scene.Shapes = append(scene.Shapes, Shape{
-							Key:      info.shapeKey,
-							Boxes:    append([]Box(nil), info.boxes...),
-							Masks:    append([]uint8(nil), masks...),
-							BoxParts: append([]uint8(nil), info.boxParts...),
-							Quads:    append([]ModelQuad(nil), info.quads...),
+							Key:       info.shapeKey,
+							Boxes:     append([]Box(nil), info.boxes...),
+							Masks:     append([]uint8(nil), masks...),
+							Quads:     append([]ModelQuad(nil), info.quads...),
+							SignFront: info.signFront,
+							SignBack:  info.signBack,
 						})
+					}
+					var waterInfo *VoxelWater
+					if isWater {
+						lvl := waterLevel(st)
+						if lvl >= 1 && lvl <= 7 {
+							if turns := waterFlowTurns(world, lvl, waterAt); turns != 0 {
+								waterInfo = &VoxelWater{TopTurns: turns}
+							}
+						}
 					}
 					scene.Voxels = append(scene.Voxels, Voxel{
 						X: world.X, Y: world.Y, Z: world.Z,
 						TexSet:  info.texSet,
 						ShapeID: shapeID,
 						AO:      aoBits,
+						Sign:    signLabel,
+						Water:   waterInfo,
 					})
 					if len(scene.Voxels) >= MaxSceneVoxels {
 						truncated = true
@@ -310,9 +367,46 @@ scan:
 	scene.Truncated = truncated
 	return scene
 }
-
-// faceAO computes packed 2-bit corner occlusion for one boundary face of a
-// full-extent box face. It returns 0xFF (no occlusion) for partial faces.
+func waterFlowTurns(world model.Vec3, level int, waterAt func(model.Vec3) (waterCell, bool)) uint8 {
+	dirs := [4]model.Vec3{{Z: -1}, {X: 1}, {Z: 1}, {X: -1}}
+	best := level
+	bestDir := -1
+	for i, d := range dirs {
+		wc, ok := waterAt(world.Add(d))
+		if !ok {
+			continue
+		}
+		nl := wc.level
+		if nl >= 8 {
+			nl = 0
+		}
+		if nl < best {
+			best = nl
+			bestDir = i
+		}
+	}
+	if bestDir < 0 {
+		return 0
+	}
+	return uint8(bestDir)
+}
+func signVoxelLabel(sign *model.SignData) *VoxelSign {
+	front := signFaceLabel(sign.Front)
+	back := signFaceLabel(sign.Back)
+	if !front.hasText() && !back.hasText() {
+		return nil
+	}
+	return &VoxelSign{Front: front, Back: back}
+}
+func signFaceLabel(face model.SignText) SignFaceText {
+	var out SignFaceText
+	for i := range 4 {
+		out.Lines[i] = model.SignMessageText(face.Lines[i])
+	}
+	out.Color = signColorRGB(face.Color)
+	out.Glowing = face.Glowing
+	return out
+}
 func faceAO(opaque map[gridKey]struct{}, world model.Vec3, fi int, box Box) uint8 {
 	var t1, t2 int
 	switch fi {

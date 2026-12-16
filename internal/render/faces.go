@@ -2,9 +2,6 @@ package render
 
 import "litecat/internal/model"
 
-// cubeFace describes one face of a unit cube: its exposed-face mask bit,
-// outward normal, shading factor and its four corners relative to the block's
-// min corner (cyclic order).
 type cubeFace struct {
 	bit     uint8
 	dir     vec3
@@ -12,20 +9,15 @@ type cubeFace struct {
 	corners [4]vec3
 }
 
-// corners are ordered texture BL, BR, TR, TL as seen from outside with the
-// texture upright, so +X/-X faces are not mirrored and top-face textures put
-// north at the image top.
 var cubeFaces = [6]cubeFace{
 	{facePosX, vec3{1, 0, 0}, 0.86, [4]vec3{{1, 0, 1}, {1, 0, 0}, {1, 1, 0}, {1, 1, 1}}},
 	{faceNegX, vec3{-1, 0, 0}, 0.70, [4]vec3{{0, 0, 0}, {0, 0, 1}, {0, 1, 1}, {0, 1, 0}}},
 	{facePosY, vec3{0, 1, 0}, 1.00, [4]vec3{{0, 1, 1}, {1, 1, 1}, {1, 1, 0}, {0, 1, 0}}},
-	{faceNegY, vec3{0, -1, 0}, 0.55, [4]vec3{{0, 0, 1}, {1, 0, 1}, {1, 0, 0}, {0, 0, 0}}},
+	{faceNegY, vec3{0, -1, 0}, 0.55, [4]vec3{{0, 0, 0}, {1, 0, 0}, {1, 0, 1}, {0, 0, 1}}},
 	{facePosZ, vec3{0, 0, 1}, 0.94, [4]vec3{{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}}},
 	{faceNegZ, vec3{0, 0, -1}, 0.78, [4]vec3{{1, 0, 0}, {0, 0, 0}, {0, 1, 0}, {1, 1, 0}}},
 }
 
-// WireCubeDIP returns closed outlines of the camera-facing faces of the unit
-// cube at world cell (x,y,z), in viewport DIPs. Used by UI overlays.
 func (p Projection) WireCubeDIP(x, y, z int) [][][2]float64 {
 	var out [][][2]float64
 	center := vec3{float64(x) + 0.5, float64(y) + 0.5, float64(z) + 0.5}
@@ -64,10 +56,6 @@ func (p Projection) WireCubeDIP(x, y, z int) [][][2]float64 {
 	}
 	return out
 }
-
-// FaceQuadDIP returns the projected outline of a single block face with the
-// given outward normal, in viewport DIPs. It returns false for a zero/invalid
-// normal.
 func (p Projection) FaceQuadDIP(x, y, z int, face model.Vec3) ([][2]float64, bool) {
 	for i := range cubeFaces {
 		f := &cubeFaces[i]
@@ -90,8 +78,6 @@ func (p Projection) FaceQuadDIP(x, y, z int, face model.Vec3) ([][2]float64, boo
 	}
 	return nil, false
 }
-
-// AxisDIP returns the on-screen DIP direction of a world axis unit vector.
 func (p Projection) AxisDIP(axis int) (dx, dy float64) {
 	switch axis {
 	case 0:

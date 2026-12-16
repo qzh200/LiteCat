@@ -1,12 +1,10 @@
 package render
 
 import (
-	"math"
-
 	"litecat/internal/model"
+	"math"
 )
 
-// Hit is a picked block from a ray cast.
 type Hit struct {
 	Region int
 	Local  model.Vec3
@@ -23,10 +21,6 @@ const (
 	maxPickSteps = 1_000_000
 )
 
-// PickAtDIP casts a ray through a viewport DIP coordinate and picks the first
-// non-air block. It follows LitematicaViewer's Amanatides & Woo traversal:
-// exact grid stepping rather than fixed-step sampling, with entry nudging so
-// axis-aligned rays at cell boundaries pick the cell inside the box.
 func PickAtDIP(doc *model.Document, proj Projection, dipX, dipY float64, filter LayerFilter) (Hit, bool) {
 	if doc == nil {
 		return Hit{}, false
@@ -37,8 +31,6 @@ func PickAtDIP(doc *model.Document, proj Projection, dipX, dipY float64, filter 
 	}
 	return Pick(doc, origin, dir, 1e9, filter)
 }
-
-// Pick casts a ray in world space.
 func Pick(doc *model.Document, origin, dir vec3, maxDist float64, filter LayerFilter) (Hit, bool) {
 	if doc == nil || maxDist <= 0 {
 		return Hit{}, false
@@ -65,8 +57,6 @@ func Pick(doc *model.Document, origin, dir vec3, maxDist float64, filter LayerFi
 	}
 	lo := vec3{float64(bounds.Min.X), float64(minY), float64(bounds.Min.Z)}
 	hi := vec3{float64(bounds.Max.X + 1), float64(maxY + 1), float64(bounds.Max.Z + 1)}
-
-	// Slab intersection with the (layer-clipped) document box.
 	entry := 0.0
 	entryAxis := -1
 	exit := math.Inf(1)
@@ -101,7 +91,6 @@ func Pick(doc *model.Document, origin, dir vec3, maxDist float64, filter LayerFi
 	if entry < 0 {
 		entry = 0
 	}
-
 	point := origin.add(dir.scale(entry))
 	if entry > 0 {
 		point = point.add(dir.scale(entryNudge))
@@ -110,7 +99,6 @@ func Pick(doc *model.Document, origin, dir vec3, maxDist float64, filter LayerFi
 	cy := int(math.Floor(point[1]))
 	cz := int(math.Floor(point[2]))
 	cell := [3]int{cx, cy, cz}
-
 	var step [3]int
 	var tDelta, tMax [3]float64
 	for axis := range 3 {
@@ -130,7 +118,6 @@ func Pick(doc *model.Document, origin, dir vec3, maxDist float64, filter LayerFi
 			tMax[axis] = math.Inf(1)
 		}
 	}
-
 	var face [3]int
 	if entryAxis >= 0 {
 		if dir[entryAxis] > 0 {
@@ -143,7 +130,6 @@ func Pick(doc *model.Document, origin, dir vec3, maxDist float64, filter LayerFi
 	t := entry
 	minCell := [3]int{bounds.Min.X, minY, bounds.Min.Z}
 	maxCell := [3]int{bounds.Max.X, maxY, bounds.Max.Z}
-
 	inBox := func() bool {
 		return cell[0] >= minCell[0] && cell[0] <= maxCell[0] &&
 			cell[1] >= minCell[1] && cell[1] <= maxCell[1] &&
@@ -175,7 +161,6 @@ func Pick(doc *model.Document, origin, dir vec3, maxDist float64, filter LayerFi
 				}, true
 			}
 		}
-		// Step to the nearest cell boundary (ties resolve X, then Y, then Z).
 		axis := 0
 		if tMax[1] <= tMax[0] && tMax[1] <= tMax[2] {
 			axis = 1

@@ -2,25 +2,19 @@ package render
 
 import (
 	"image"
+	"litecat/internal/model"
 	"math"
 	"sort"
-
-	"litecat/internal/model"
 )
 
-// RenderOptions controls optional scene dressing.
 type RenderOptions struct {
-	DrawGrid  bool
-	DrawEdges bool
+	DrawGrid bool
 }
 
-// DefaultRenderOptions keeps the canvas clean; textures and shading provide
-// block detail, like the reference viewer.
 func DefaultRenderOptions() RenderOptions {
-	return RenderOptions{DrawGrid: false, DrawEdges: false}
+	return RenderOptions{}
 }
 
-// Frame is one rendered viewport image and its projection for overlays/picking.
 type Frame struct {
 	Image       *image.RGBA
 	Projection  Projection
@@ -28,12 +22,7 @@ type Frame struct {
 	FacesDrawn  int
 	Truncated   bool
 }
-
 type point struct{ x, y float64 }
-
-// quad is one textured face ready for rasterization. pts order is bottom-left,
-// bottom-right, top-right, top-left, matching cubeFaces corner order; depths
-// and AO levels use the same corner order.
 type quad struct {
 	pts         [4]point
 	depths      [4]float64
@@ -42,24 +31,18 @@ type quad struct {
 	ao          [4]uint8
 	translucent bool
 }
-
 type pendingQuad struct {
 	q     quad
 	depth float64
 }
-
 type rasterTarget struct {
 	img  *image.RGBA
 	zbuf []float64
 	w, h int
 }
 
-// aoFactor maps the 0..3 voxel corner occlusion level to a light multiplier.
 var aoFactor = [4]float64{0.56, 0.72, 0.87, 1.0}
 
-// Render draws scene from the camera into a transparent RGBA image with the
-// requested DIP size and device pixel scale. Opaque geometry uses a depth
-// buffer; translucent faces are alpha blended back-to-front after it.
 func Render(scene *Scene, cam Camera, dipW, dipH int, pixelScale float64, opts RenderOptions) Frame {
 	if dipW <= 0 {
 		dipW = 1
@@ -84,7 +67,6 @@ func Render(scene *Scene, cam Camera, dipW, dipH int, pixelScale float64, opts R
 	if opts.DrawGrid && bounds.Valid && proj.Dir[1] > 0.04 {
 		drawFloorGrid(img, proj, bounds)
 	}
-
 	target := rasterTarget{
 		img:  img,
 		zbuf: make([]float64, proj.Width*proj.Height),
@@ -94,7 +76,6 @@ func Render(scene *Scene, cam Camera, dipW, dipH int, pixelScale float64, opts R
 	for i := range target.zbuf {
 		target.zbuf[i] = math.Inf(-1)
 	}
-
 	var visible [6]int
 	visibleCount := 0
 	for fi := range cubeFaces {
@@ -103,7 +84,6 @@ func Render(scene *Scene, cam Camera, dipW, dipH int, pixelScale float64, opts R
 			visibleCount++
 		}
 	}
-
 	boxPoint := func(b Box, c vec3) vec3 {
 		return vec3{
 			b.X0 + (b.X1-b.X0)*c[0],
@@ -127,7 +107,6 @@ func Render(scene *Scene, cam Camera, dipW, dipH int, pixelScale float64, opts R
 	quadDepth := func(q quad) float64 {
 		return (q.depths[0] + q.depths[1] + q.depths[2] + q.depths[3]) * 0.25
 	}
-
 	var pending []pendingQuad
 	for _, v := range scene.Voxels {
 		if int(v.ShapeID) >= len(scene.Shapes) || int(v.TexSet) >= len(scene.TexSets) {
@@ -136,39 +115,18 @@ func Render(scene *Scene, cam Camera, dipW, dipH int, pixelScale float64, opts R
 		shape := &scene.Shapes[v.ShapeID]
 		texSet := scene.TexSets[v.TexSet]
 		frame.BlocksDrawn++
-		if shape.Cross {
-			tex := texSet.face(0, 4)
-			if tex == nil {
-				continue
-			}
-			var fullAO [4]uint8 = [4]uint8{3, 3, 3, 3}
-			for _, plane := range crossPlanes {
-				q := makeQuad(float64(v.X), float64(v.Y), float64(v.Z), plane, tex, 0.96, fullAO)
-				if q.translucent {
-					pending = append(pending, pendingQuad{q: q, depth: quadDepth(q)})
-				} else {
-					target.rasterOpaque(&q)
-					frame.FacesDrawn++
-				}
-			}
-			continue
-		}
 		for bi := range shape.Boxes {
 			box := shape.Boxes[bi]
 			mask := shape.Masks[bi]
 			if mask == 0 {
 				continue
 			}
-			partIdx := 0
-			if bi < len(shape.BoxParts) {
-				partIdx = int(shape.BoxParts[bi])
-			}
 			for vi := range visibleCount {
 				fi := visible[vi]
 				if mask&(1<<uint(fi)) == 0 {
 					continue
 				}
-				tex := texSet.face(partIdx, fi)
+				tex := texSet.face(0, fi)
 				if tex == nil {
 					continue
 				}
@@ -219,8 +177,6 @@ func Render(scene *Scene, cam Camera, dipW, dipH int, pixelScale float64, opts R
 			}
 		}
 	}
-
-	// Translucent faces blend back-to-front against the opaque depth buffer.
 	sort.SliceStable(pending, func(i, j int) bool {
 		return pending[i].depth < pending[j].depth
 	})
@@ -230,29 +186,14 @@ func Render(scene *Scene, cam Camera, dipW, dipH int, pixelScale float64, opts R
 	}
 	return frame
 }
-
-// crossPlanes are the two diagonal quads of a cross sprite, ordered BL, BR,
-// TR, TL for texture mapping.
-var crossPlanes = [2][4]vec3{
-	{{0.10, 0, 0.10}, {0.90, 0, 0.90}, {0.90, 1, 0.90}, {0.10, 1, 0.10}},
-	{{0.90, 0, 0.10}, {0.10, 0, 0.90}, {0.10, 1, 0.90}, {0.90, 1, 0.10}},
-}
-
-// rasterOpaque draws cutout/opaque pixels with depth testing and writes depth
-// for fully opaque pixels. Cutout holes (alpha 0) leave the buffer untouched.
 func (t *rasterTarget) rasterOpaque(q *quad) {
 	t.rasterQuad(q, false)
 }
-
-// rasterBlend draws translucent pixels with depth testing against opaque
-// geometry, blending front-to-back sorted layers without writing depth.
 func (t *rasterTarget) rasterBlend(q *quad) {
 	t.rasterQuad(q, true)
 }
-
 func (t *rasterTarget) rasterQuad(q *quad, blend bool) {
 	bl, tr, tl := q.pts[0], q.pts[2], q.pts[3]
-	// UV space: TL=(0,0), TR=(1,0), BL=(0,1).
 	eux, euy := tr.x-tl.x, tr.y-tl.y
 	evx, evy := bl.x-tl.x, bl.y-tl.y
 	det := eux*evy - euy*evx
@@ -280,13 +221,10 @@ func (t *rasterTarget) rasterQuad(q *quad, blend bool) {
 	uStep := evy * invDet
 	vStep := -euy * invDet
 	tex := q.tex
-
 	dTL, dTR, dBL := q.depths[3], q.depths[2], q.depths[0]
 	dU := dTR - dTL
 	dV := dBL - dTL
-	// AO levels in the same TL/TR/BL corner order.
 	aTL, aTR, aBL, aBR := float64(q.ao[3]), float64(q.ao[2]), float64(q.ao[0]), float64(q.ao[1])
-
 	for y := y0; y < y1; y++ {
 		yc := float64(y) + 0.5
 		dx0 := float64(x0) + 0.5 - tl.x
@@ -346,7 +284,6 @@ func (t *rasterTarget) rasterQuad(q *quad, blend bool) {
 		}
 	}
 }
-
 func blendAt(row []byte, x int, c RGBA) {
 	off := x * 4
 	if c.A == 255 {
@@ -366,14 +303,12 @@ func blendAt(row []byte, x int, c RGBA) {
 	row[off+2] = uint8((uint32(c.B)*a + uint32(row[off+2])*inv) / 255)
 	row[off+3] = uint8(a + uint32(row[off+3])*inv/255)
 }
-
 func blendPixel(img *image.RGBA, x, y int, c RGBA) {
 	if x < 0 || y < 0 || x >= img.Rect.Dx() || y >= img.Rect.Dy() {
 		return
 	}
 	blendAt(img.Pix[y*img.Stride:], x, c)
 }
-
 func strokeLine(img *image.RGBA, a, b point, c RGBA) {
 	x0, y0 := int(math.Round(a.x)), int(math.Round(a.y))
 	x1, y1 := int(math.Round(b.x)), int(math.Round(b.y))
@@ -403,14 +338,12 @@ func strokeLine(img *image.RGBA, a, b point, c RGBA) {
 		}
 	}
 }
-
 func absInt(n int) int {
 	if n < 0 {
 		return -n
 	}
 	return n
 }
-
 func drawFloorGrid(img *image.RGBA, proj Projection, bounds model.Bounds) {
 	size := bounds.Size()
 	step := 1
@@ -437,7 +370,6 @@ func drawFloorGrid(img *image.RGBA, proj Projection, bounds model.Bounds) {
 		strokeLine(img, a, b, gridCol)
 	}
 }
-
 func projectPoint(proj Projection, x, y, z float64) point {
 	px, py, _ := proj.Project(x, y, z)
 	return point{px, py}
