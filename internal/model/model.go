@@ -1,182 +1,128 @@
 package model
 
-import (
-	"fmt"
-	"sort"
-	"strings"
-)
+import "cmp"
+import "fmt"
+import "maps"
+import "slices"
+import "strings"
 
-// MaxVolume caps a single region or flattened export at 64M cells so a corrupt
-// header cannot exhaust memory.
 const MaxVolume = 64 << 20
+const DefaultDataVersion int32 = 3465
 
-// Vec3 is an integer block coordinate or size.
-type Vec3 struct {
-	X, Y, Z int
-}
+type Vec3 struct{ X, Y, Z int }
 
 func (v Vec3) Add(o Vec3) Vec3 { return Vec3{v.X + o.X, v.Y + o.Y, v.Z + o.Z} }
 func (v Vec3) Sub(o Vec3) Vec3 { return Vec3{v.X - o.X, v.Y - o.Y, v.Z - o.Z} }
-func (v Vec3) Abs() Vec3 {
-	return Vec3{abs(v.X), abs(v.Y), abs(v.Z)}
-}
-func (v Vec3) Min(o Vec3) Vec3 {
-	return Vec3{min(v.X, o.X), min(v.Y, o.Y), min(v.Z, o.Z)}
-}
-func (v Vec3) Max(o Vec3) Vec3 {
-	return Vec3{max(v.X, o.X), max(v.Y, o.Y), max(v.Z, o.Z)}
-}
-func (v Vec3) String() string { return fmt.Sprintf("%d, %d, %d", v.X, v.Y, v.Z) }
+func (v Vec3) Abs() Vec3       { return Vec3{max(v.X, -v.X), max(v.Y, -v.Y), max(v.Z, -v.Z)} }
+func (v Vec3) Min(o Vec3) Vec3 { return Vec3{min(v.X, o.X), min(v.Y, o.Y), min(v.Z, o.Z)} }
+func (v Vec3) Max(o Vec3) Vec3 { return Vec3{max(v.X, o.X), max(v.Y, o.Y), max(v.Z, o.Z)} }
+func (v Vec3) String() string  { return fmt.Sprintf("%d, %d, %d", v.X, v.Y, v.Z) }
 
-func abs(n int) int {
-	if n < 0 {
-		return -n
-	}
-	return n
-}
-
-// Legacy identifies an MCEdit classic numeric block id.
 type Legacy struct {
 	ID   uint16
 	Meta uint8
 	Add  int16
 }
-
-// BlockState is a namespaced block name plus string properties. Legacy is only
-// populated for states read from .schematic so a later .schematic export can
-// round-trip numeric ids, including states that collapse onto one modern name.
 type BlockState struct {
 	Name   string
 	Props  map[string]string
 	Legacy *Legacy
 }
+type SignText struct {
+	Lines   [4]string
+	Color   string
+	Glowing bool
+}
+type SignData struct {
+	Front, Back SignText
+	Waxed       bool
+}
+type BlockEntity struct {
+	ID   string
+	Sign *SignData
+}
+type Region struct {
+	Name         string
+	Origin, Size Vec3
+	Palette      []BlockState
+	Blocks       []uint32
+	Entities     map[Vec3]*BlockEntity
+}
+type Bounds struct {
+	Valid    bool
+	Min, Max Vec3
+}
+type Document struct {
+	Format                                                   Format
+	Name, Author, Description, Software                      string
+	DataVersion, FormatVersion, LitematicVersion, SubVersion int32
+	Regions                                                  []*Region
+	Issues                                                   []string
+}
+type BlockCount struct {
+	State BlockState
+	Count int64
+}
 
-// SortedKeys returns the keys of a property map in canonical order.
-func SortedKeys(props map[string]string) []string {
+func SortedKeys(props map[string]string) []string { return slices.Sorted(maps.Keys(props)) }
+func AirState() BlockState                        { return BlockState{Name: "minecraft:air"} }
+
+var airNames = map[string]bool{"minecraft:air": true, "minecraft:cave_air": true, "minecraft:void_air": true}
+
+func (b BlockState) IsAir() bool              { return airNames[b.Name] }
+func IsAirName(name string) bool              { return airNames[name] }
+func (b BlockState) Property(k string) string { return b.Props[k] }
+func formatProps(props map[string]string) string {
 	if len(props) == 0 {
-		return nil
+		return ""
 	}
-	keys := make([]string, 0, len(props))
-	for k := range props {
-		keys = append(keys, k)
+	pairs := make([]string, 0, len(props))
+	for _, k := range SortedKeys(props) {
+		pairs = append(pairs, k+"="+props[k])
 	}
-	sort.Strings(keys)
-	return keys
+	return "[" + strings.Join(pairs, ",") + "]"
 }
-
-// AirState is the canonical air state.
-func AirState() BlockState { return BlockState{Name: "minecraft:air"} }
-
-var airNames = map[string]bool{
-	"minecraft:air":      true,
-	"minecraft:cave_air": true,
-	"minecraft:void_air": true,
-}
-
-// IsAir reports whether the block is any of the three air variants.
-func (b BlockState) IsAir() bool { return airNames[b.Name] }
-
-// IsAirName reports whether name is an air variant.
-func IsAirName(name string) bool { return airNames[name] }
-
-// Canonical renders name followed by properties sorted by key.
-func (b BlockState) String() string {
-	name := b.Name
-	if name == "" {
-		name = "minecraft:air"
-	}
-	if len(b.Props) == 0 {
-		return name
-	}
-	keys := make([]string, 0, len(b.Props))
-	for k := range b.Props {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	var sb strings.Builder
-	sb.WriteString(name)
-	sb.WriteByte('[')
-	for i, k := range keys {
-		if i > 0 {
-			sb.WriteByte(',')
-		}
-		sb.WriteString(k)
-		sb.WriteByte('=')
-		sb.WriteString(b.Props[k])
-	}
-	sb.WriteByte(']')
-	return sb.String()
-}
-
-// Key is the palette identity. Legacy differs from String so classic numeric
-// ids that map to one modern name stay separate.
+func (b BlockState) String() string { return cmp.Or(b.Name, "minecraft:air") + formatProps(b.Props) }
 func (b BlockState) Key() string {
-	key := b.String()
-	if b.Legacy != nil {
-		key += fmt.Sprintf("\x00legacy:%d:%d:%d", b.Legacy.ID, b.Legacy.Meta, b.Legacy.Add)
+	if l := b.Legacy; l != nil {
+		return fmt.Sprintf("%s\x00legacy:%d:%d:%d", b.String(), l.ID, l.Meta, l.Add)
 	}
-	return key
+	return b.String()
 }
-
-// Equal compares palette identity.
 func (b BlockState) Equal(o BlockState) bool { return b.Key() == o.Key() }
-
-// Clone deep-copies properties.
 func (b BlockState) Clone() BlockState {
 	out := b
-	if b.Props != nil {
-		out.Props = make(map[string]string, len(b.Props))
-		for k, v := range b.Props {
-			out.Props[k] = v
-		}
-	}
+	out.Props = maps.Clone(b.Props)
 	if b.Legacy != nil {
 		l := *b.Legacy
 		out.Legacy = &l
 	}
 	return out
 }
-
-// Property returns a property value.
-func (b BlockState) Property(key string) string { return b.Props[key] }
-
-// WithLegacy returns a copy tagged with an MCEdit id.
 func (b BlockState) WithLegacy(id uint16, meta uint8) BlockState {
-	out := b.Clone()
-	out.Legacy = &Legacy{ID: id, Meta: meta}
-	return out
+	return BlockState{Name: b.Name, Props: maps.Clone(b.Props), Legacy: &Legacy{ID: id, Meta: meta}}
 }
-
-// ParseState parses a Sponge block-state key such as
-// "minecraft:oak_stairs[facing=north,half=bottom]". Properties may appear in
-// any order; values cannot contain commas or brackets.
 func ParseState(text string) (BlockState, error) {
 	s := strings.TrimSpace(text)
 	if s == "" {
 		return BlockState{}, fmt.Errorf("empty block state")
 	}
-	name := s
-	props := map[string]string(nil)
-	if open := strings.IndexByte(s, '['); open >= 0 {
-		if !strings.HasSuffix(s, "]") {
+	name, body, hasProps := strings.Cut(s, "[")
+	var props map[string]string
+	if hasProps {
+		if !strings.HasSuffix(body, "]") {
 			return BlockState{}, fmt.Errorf("block state %q: missing closing ]", text)
 		}
-		name = strings.TrimSpace(s[:open])
-		body := strings.TrimSpace(s[open+1 : len(s)-1])
-		if body != "" {
-			props = make(map[string]string)
+		name = strings.TrimSpace(name)
+		if body = strings.TrimSpace(body[:len(body)-1]); body != "" {
+			props = map[string]string{}
 			for _, pair := range strings.Split(body, ",") {
-				pair = strings.TrimSpace(pair)
-				if pair == "" {
+				if pair = strings.TrimSpace(pair); pair == "" {
 					continue
 				}
-				eq := strings.IndexByte(pair, '=')
-				if eq <= 0 {
-					return BlockState{}, fmt.Errorf("block state %q: bad property %q", text, pair)
-				}
-				k := strings.TrimSpace(pair[:eq])
-				v := strings.TrimSpace(pair[eq+1:])
-				if k == "" || v == "" {
+				k, v, ok := strings.Cut(pair, "=")
+				k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+				if !ok || k == "" || v == "" {
 					return BlockState{}, fmt.Errorf("block state %q: bad property %q", text, pair)
 				}
 				props[k] = v
@@ -192,88 +138,42 @@ func ParseState(text string) (BlockState, error) {
 	return BlockState{Name: name, Props: props}, nil
 }
 
-// DefaultDataVersion is Minecraft 1.20.1, a safe modern target for exported
-// block state names.
-const DefaultDataVersion int32 = 3465
-
-// Format names a supported schematic container.
 type Format string
 
-const (
-	FormatLitematic Format = "litematic"
-	FormatSchem     Format = "schem"
-	FormatSchematic Format = "schematic"
-	FormatNBT       Format = "nbt"
-)
+const FormatLitematic, FormatSchem, FormatSchematic, FormatNBT Format = "litematic", "schem", "schematic", "nbt"
 
-// AllFormats lists export targets in display order.
-var AllFormats = []Format{FormatLitematic, FormatSchem, FormatSchematic, FormatNBT}
+var AllFormats, formatOrder = []Format{FormatLitematic, FormatSchem, FormatSchematic, FormatNBT}, []Format{FormatLitematic, FormatSchem, FormatSchematic, FormatNBT}
+var formatExts, formatLabels = map[Format]string{FormatLitematic: ".litematic", FormatSchem: ".schem", FormatSchematic: ".schematic", FormatNBT: ".nbt"}, map[Format]string{FormatLitematic: "Litematica 投影", FormatSchem: "Sponge .schem", FormatSchematic: "MCEdit .schematic", FormatNBT: "原版结构 .nbt"}
 
-// FormatFromPath infers a format from a file extension, or "" if unknown.
 func FormatFromPath(path string) Format {
 	lower := strings.ToLower(path)
-	switch {
-	case strings.HasSuffix(lower, ".litematic"):
-		return FormatLitematic
-	case strings.HasSuffix(lower, ".schem"):
-		return FormatSchem
-	case strings.HasSuffix(lower, ".schematic"):
-		return FormatSchematic
-	case strings.HasSuffix(lower, ".nbt"):
-		return FormatNBT
+	i := slices.IndexFunc(formatOrder, func(f Format) bool { return strings.HasSuffix(lower, formatExts[f]) })
+	if i >= 0 {
+		return formatOrder[i]
 	}
 	return ""
 }
-
-func (f Format) Ext() string {
-	switch f {
-	case FormatLitematic:
-		return ".litematic"
-	case FormatSchem:
-		return ".schem"
-	case FormatSchematic:
-		return ".schematic"
-	case FormatNBT:
-		return ".nbt"
+func (f Format) Ext() string   { return formatExts[f] }
+func (f Format) Label() string { return cmp.Or(formatLabels[f], string(f)) }
+func (e *BlockEntity) Clone() *BlockEntity {
+	if e == nil {
+		return nil
 	}
-	return ""
-}
-
-func (f Format) Label() string {
-	switch f {
-	case FormatLitematic:
-		return "Litematica 投影"
-	case FormatSchem:
-		return "Sponge .schem"
-	case FormatSchematic:
-		return "MCEdit .schematic"
-	case FormatNBT:
-		return "原版结构 .nbt"
+	out := *e
+	if e.Sign != nil {
+		sign := *e.Sign
+		out.Sign = &sign
 	}
-	return string(f)
+	return &out
 }
-
-// Region is one rectangular voxel grid. Blocks are indexed x fastest, then z,
-// then y: (y*Size.Z + z)*Size.X + x. Size is always normalized positive and
-// Origin is the minimum corner.
-type Region struct {
-	Name    string
-	Origin  Vec3
-	Size    Vec3
-	Palette []BlockState
-	Blocks  []uint32
-}
-
-// NewRegion validates and takes ownership of the slices.
 func NewRegion(name string, origin, size Vec3, palette []BlockState, blocks []uint32) (*Region, error) {
-	if size.X <= 0 || size.Y <= 0 || size.Z <= 0 {
-		return nil, fmt.Errorf("region %q: invalid size %v", name, size)
-	}
 	vol := int64(size.X) * int64(size.Y) * int64(size.Z)
-	if vol > MaxVolume {
+	switch {
+	case size.X <= 0 || size.Y <= 0 || size.Z <= 0:
+		return nil, fmt.Errorf("region %q: invalid size %v", name, size)
+	case vol > MaxVolume:
 		return nil, fmt.Errorf("region %q: volume %d exceeds limit %d", name, vol, MaxVolume)
-	}
-	if len(blocks) != int(vol) {
+	case len(blocks) != int(vol):
 		return nil, fmt.Errorf("region %q: %d blocks for volume %d", name, len(blocks), vol)
 	}
 	if len(palette) == 0 {
@@ -281,82 +181,48 @@ func NewRegion(name string, origin, size Vec3, palette []BlockState, blocks []ui
 	}
 	return &Region{Name: name, Origin: origin, Size: size, Palette: palette, Blocks: blocks}, nil
 }
-
-// EmptyRegion allocates a single-air region.
 func EmptyRegion(name string, origin, size Vec3) *Region {
 	r := &Region{Name: name, Origin: origin, Size: size, Palette: []BlockState{AirState()}}
-	vol := r.Volume()
-	if vol > 0 && vol <= MaxVolume {
+	if vol := r.Volume(); vol > 0 && vol <= MaxVolume {
 		r.Blocks = make([]uint32, int(vol))
 	}
 	return r
 }
-
-// Volume returns the cell count (0 for an invalid size).
-func (r *Region) Volume() int64 {
-	if r.Size.X <= 0 || r.Size.Y <= 0 || r.Size.Z <= 0 {
+func volumeOf(s Vec3) int64 {
+	if s.X <= 0 || s.Y <= 0 || s.Z <= 0 {
 		return 0
 	}
-	return int64(r.Size.X) * int64(r.Size.Y) * int64(r.Size.Z)
+	return int64(s.X) * int64(s.Y) * int64(s.Z)
 }
-
-// Index maps local coordinates to the block slice.
-func (r *Region) Index(x, y, z int) int {
-	return (y*r.Size.Z+z)*r.Size.X + x
-}
-
-// LocalOfWorld maps world coordinates into local coordinates.
+func (r *Region) Volume() int64         { return volumeOf(r.Size) }
+func (r *Region) Index(x, y, z int) int { return (y*r.Size.Z+z)*r.Size.X + x }
 func (r *Region) LocalOfWorld(w Vec3) (Vec3, bool) {
-	l := Vec3{w.X - r.Origin.X, w.Y - r.Origin.Y, w.Z - r.Origin.Z}
-	if l.X < 0 || l.Y < 0 || l.Z < 0 || l.X >= r.Size.X || l.Y >= r.Size.Y || l.Z >= r.Size.Z {
+	l := w.Sub(r.Origin)
+	if !r.InBounds(l.X, l.Y, l.Z) {
 		return Vec3{}, false
 	}
 	return l, true
 }
-
-// ContainsWorld reports whether w lies in the region.
-func (r *Region) ContainsWorld(w Vec3) bool {
-	_, ok := r.LocalOfWorld(w)
-	return ok
-}
-
-// InBounds reports whether local coordinates lie in the region.
+func (r *Region) ContainsWorld(w Vec3) bool { _, ok := r.LocalOfWorld(w); return ok }
 func (r *Region) InBounds(x, y, z int) bool {
 	return x >= 0 && y >= 0 && z >= 0 && x < r.Size.X && y < r.Size.Y && z < r.Size.Z
 }
-
-// StateIndexAt returns the raw palette index at a local cell, or 0 out of
-// bounds. An index beyond the palette is returned unchanged so callers can
-// detect it.
 func (r *Region) StateIndexAt(x, y, z int) uint32 {
-	if !r.InBounds(x, y, z) {
-		return 0
+	if idx := r.Index(x, y, z); r.InBounds(x, y, z) && idx < len(r.Blocks) {
+		return r.Blocks[idx]
 	}
-	idx := r.Index(x, y, z)
-	if idx < 0 || idx >= len(r.Blocks) {
-		return 0
-	}
-	return r.Blocks[idx]
+	return 0
 }
-
-// StateAt returns the block at local coordinates. Like the reference parser it
-// falls back to palette[0] for out-of-range palette indices.
-func (r *Region) StateAt(x, y, z int) BlockState {
-	return r.StateOf(r.StateIndexAt(x, y, z))
-}
-
-// StateOf resolves a palette index with palette[0] fallback.
+func (r *Region) StateAt(x, y, z int) BlockState { return r.StateOf(r.StateIndexAt(x, y, z)) }
 func (r *Region) StateOf(pidx uint32) BlockState {
 	if len(r.Palette) == 0 {
 		return AirState()
 	}
-	if int(pidx) < len(r.Palette) {
-		return r.Palette[pidx]
+	if int(pidx) >= len(r.Palette) {
+		pidx = 0
 	}
-	return r.Palette[0]
+	return r.Palette[pidx]
 }
-
-// StateAtWorld returns the block at world coordinates.
 func (r *Region) StateAtWorld(w Vec3) (BlockState, bool) {
 	l, ok := r.LocalOfWorld(w)
 	if !ok {
@@ -364,76 +230,58 @@ func (r *Region) StateAtWorld(w Vec3) (BlockState, bool) {
 	}
 	return r.StateAt(l.X, l.Y, l.Z), true
 }
-
-// SetLocal writes a raw palette index at local coordinates.
-func (r *Region) SetLocal(x, y, z int, pidx uint32) bool {
-	if !r.InBounds(x, y, z) {
-		return false
+func (r *Region) EntityAt(x, y, z int) *BlockEntity {
+	if r == nil {
+		return nil
 	}
-	idx := r.Index(x, y, z)
-	if idx < 0 || idx >= len(r.Blocks) {
-		return false
-	}
-	r.Blocks[idx] = pidx
-	return true
+	return r.Entities[Vec3{x, y, z}]
 }
-
-// Intern returns the palette index of state, appending it if absent.
-func (r *Region) Intern(state BlockState) uint32 {
-	key := state.Key()
-	for i := range r.Palette {
-		if r.Palette[i].Key() == key {
-			return uint32(i)
-		}
+func (r *Region) SetEntity(x, y, z int, e *BlockEntity) {
+	if r == nil {
+		return
 	}
+	if e == nil {
+		delete(r.Entities, Vec3{x, y, z})
+		return
+	}
+	if r.Entities == nil {
+		r.Entities = map[Vec3]*BlockEntity{}
+	}
+	r.Entities[Vec3{x, y, z}] = e
+}
+func (r *Region) SetLocal(x, y, z int, pidx uint32) bool {
+	if idx := r.Index(x, y, z); r.InBounds(x, y, z) && idx < len(r.Blocks) {
+		r.Blocks[idx] = pidx
+		return true
+	}
+	return false
+}
+func (r *Region) Intern(state BlockState) uint32 {
 	if len(r.Palette) == 0 {
 		r.Palette = append(r.Palette, AirState())
-		if key == AirState().Key() {
-			return 0
-		}
+	}
+	key := state.Key()
+	if i := slices.IndexFunc(r.Palette, func(b BlockState) bool { return b.Key() == key }); i >= 0 {
+		return uint32(i)
 	}
 	r.Palette = append(r.Palette, state.Clone())
 	return uint32(len(r.Palette) - 1)
 }
-
-// NonAirCount counts blocks whose state is not one of the air variants.
 func (r *Region) NonAirCount() int64 {
-	if len(r.Palette) == 0 {
-		return 0
-	}
-	air := make([]bool, len(r.Palette))
-	for i, st := range r.Palette {
-		air[i] = st.IsAir()
-	}
-	var count int64
-	for _, pidx := range r.Blocks {
-		if int(pidx) >= len(air) {
-			// Out-of-palette indices resolve to palette[0] in StateOf.
-			if len(air) > 0 && !air[0] {
-				count++
-			}
-			continue
-		}
-		if !air[pidx] {
-			count++
+	var n int64
+	for _, p := range r.Blocks {
+		if !r.StateOf(p).IsAir() {
+			n++
 		}
 	}
-	return count
+	return n
 }
-
-// Bounds returns the inclusive world bounds.
 func (r *Region) Bounds() Bounds {
 	if r.Volume() == 0 {
 		return Bounds{}
 	}
-	return Bounds{
-		Valid: true,
-		Min:   r.Origin,
-		Max:   Vec3{r.Origin.X + r.Size.X - 1, r.Origin.Y + r.Size.Y - 1, r.Origin.Z + r.Size.Z - 1},
-	}
+	return Bounds{true, r.Origin, Vec3{r.Origin.X + r.Size.X - 1, r.Origin.Y + r.Size.Y - 1, r.Origin.Z + r.Size.Z - 1}}
 }
-
-// Clone deep-copies a region.
 func (r *Region) Clone() *Region {
 	out := &Region{Name: r.Name, Origin: r.Origin, Size: r.Size}
 	out.Palette = make([]BlockState, len(r.Palette))
@@ -441,33 +289,21 @@ func (r *Region) Clone() *Region {
 		out.Palette[i] = r.Palette[i].Clone()
 	}
 	out.Blocks = append([]uint32(nil), r.Blocks...)
+	if len(r.Entities) > 0 {
+		out.Entities = make(map[Vec3]*BlockEntity, len(r.Entities))
+		for pos, e := range r.Entities {
+			out.Entities[pos] = e.Clone()
+		}
+	}
 	return out
 }
-
-// Bounds is an inclusive axis-aligned block box.
-type Bounds struct {
-	Valid    bool
-	Min, Max Vec3
-}
-
-// Size returns the positive dimensions, or zero when invalid.
 func (b Bounds) Size() Vec3 {
 	if !b.Valid {
 		return Vec3{}
 	}
 	return Vec3{b.Max.X - b.Min.X + 1, b.Max.Y - b.Min.Y + 1, b.Max.Z - b.Min.Z + 1}
 }
-
-// Volume returns the cell count of the box.
-func (b Bounds) Volume() int64 {
-	s := b.Size()
-	if s.X <= 0 || s.Y <= 0 || s.Z <= 0 {
-		return 0
-	}
-	return int64(s.X) * int64(s.Y) * int64(s.Z)
-}
-
-// Union encloses both bounds.
+func (b Bounds) Volume() int64 { return volumeOf(b.Size()) }
 func (b Bounds) Union(o Bounds) Bounds {
 	if !b.Valid {
 		return o
@@ -475,40 +311,14 @@ func (b Bounds) Union(o Bounds) Bounds {
 	if !o.Valid {
 		return b
 	}
-	return Bounds{Valid: true, Min: b.Min.Min(o.Min), Max: b.Max.Max(o.Max)}
+	return Bounds{true, b.Min.Min(o.Min), b.Max.Max(o.Max)}
 }
-
-// Contains reports whether p lies inside the inclusive box.
 func (b Bounds) Contains(p Vec3) bool {
-	if !b.Valid {
-		return false
-	}
-	return p.X >= b.Min.X && p.X <= b.Max.X &&
-		p.Y >= b.Min.Y && p.Y <= b.Max.Y &&
-		p.Z >= b.Min.Z && p.Z <= b.Max.Z
+	return b.Valid && p.X >= b.Min.X && p.X <= b.Max.X && p.Y >= b.Min.Y && p.Y <= b.Max.Y && p.Z >= b.Min.Z && p.Z <= b.Max.Z
 }
-
-// Document is the format-neutral editable schematic.
-type Document struct {
-	Format           Format
-	Name             string
-	Author           string
-	Description      string
-	Software         string
-	DataVersion      int32
-	FormatVersion    int32
-	LitematicVersion int32
-	SubVersion       int32
-	Regions          []*Region
-	Issues           []string
-}
-
-// NewDocument returns an empty document of the given format.
 func NewDocument(format Format) *Document {
 	return &Document{Format: format, DataVersion: DefaultDataVersion, LitematicVersion: 6}
 }
-
-// Bounds encloses every non-empty region.
 func (d *Document) Bounds() Bounds {
 	var out Bounds
 	for _, r := range d.Regions {
@@ -516,11 +326,7 @@ func (d *Document) Bounds() Bounds {
 	}
 	return out
 }
-
-// TotalVolume is the volume of the enclosing box.
 func (d *Document) TotalVolume() int64 { return d.Bounds().Volume() }
-
-// NonAirCount counts all non-air blocks across regions.
 func (d *Document) NonAirCount() int64 {
 	var n int64
 	for _, r := range d.Regions {
@@ -528,70 +334,43 @@ func (d *Document) NonAirCount() int64 {
 	}
 	return n
 }
-
-// BlockCount is one row of the aggregated block list.
-type BlockCount struct {
-	State BlockState
-	Count int64
-}
-
-// PaletteUsage aggregates non-air block states across regions, ordered by count
-// descending then canonical name.
 func (d *Document) PaletteUsage() []BlockCount {
-	type agg struct {
-		state BlockState
-		count int64
-	}
-	byName := make(map[string]*agg)
+	by := map[string]*BlockCount{}
 	for _, r := range d.Regions {
-		stateCount := make([]int64, len(r.Palette))
-		for _, pidx := range r.Blocks {
-			if int(pidx) < len(stateCount) {
-				stateCount[pidx]++
-			} else if len(stateCount) > 0 {
-				stateCount[0]++
+		counts := make([]int64, max(1, len(r.Palette)))
+		for _, p := range r.Blocks {
+			if int(p) >= len(counts) {
+				p = 0
 			}
+			counts[p]++
 		}
 		for i, st := range r.Palette {
-			if st.IsAir() || stateCount[i] == 0 {
-				continue
+			if c := counts[i]; c > 0 && !st.IsAir() {
+				key := st.String()
+				if by[key] == nil {
+					by[key] = &BlockCount{State: st}
+				}
+				by[key].Count += c
 			}
-			key := st.String()
-			row, ok := byName[key]
-			if !ok {
-				row = &agg{state: st}
-				byName[key] = row
-			}
-			row.count += stateCount[i]
 		}
 	}
-	out := make([]BlockCount, 0, len(byName))
-	for _, row := range byName {
-		out = append(out, BlockCount{State: row.state, Count: row.count})
+	out := make([]BlockCount, 0, len(by))
+	for _, row := range by {
+		out = append(out, *row)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Count != out[j].Count {
-			return out[i].Count > out[j].Count
-		}
-		return out[i].State.String() < out[j].State.String()
+	slices.SortFunc(out, func(a, b BlockCount) int {
+		return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.State.String(), b.State.String()))
 	})
 	return out
 }
-
-// RegionAt returns the first region containing a world cell.
 func (d *Document) RegionAt(w Vec3) (*Region, int, bool) {
-	for i, r := range d.Regions {
-		if r.ContainsWorld(w) {
-			return r, i, true
-		}
+	i := slices.IndexFunc(d.Regions, func(r *Region) bool { return r.ContainsWorld(w) })
+	if i >= 0 {
+		return d.Regions[i], i, true
 	}
 	return nil, -1, false
 }
-
-// AddRegion appends a region.
 func (d *Document) AddRegion(r *Region) { d.Regions = append(d.Regions, r) }
-
-// Clone deep-copies the document.
 func (d *Document) Clone() *Document {
 	out := *d
 	out.Issues = append([]string(nil), d.Issues...)
@@ -601,17 +380,12 @@ func (d *Document) Clone() *Document {
 	}
 	return &out
 }
-
-// Flatten copies every region into one bounding-box region, filling gaps with
-// air. Used by formats that describe a single cuboid (.schem, .schematic,
-// .nbt).
 func (d *Document) Flatten() (*Region, error) {
 	b := d.Bounds()
 	if !b.Valid {
 		return nil, fmt.Errorf("schematic has no blocks")
 	}
-	size := b.Size()
-	vol := b.Volume()
+	size, vol := b.Size(), b.Volume()
 	if vol > MaxVolume {
 		return nil, fmt.Errorf("bounding box volume %d exceeds limit %d", vol, MaxVolume)
 	}
@@ -624,16 +398,21 @@ func (d *Document) Flatten() (*Region, error) {
 		for i, st := range r.Palette {
 			remap[i] = out.Intern(st)
 		}
-		for y := 0; y < r.Size.Y; y++ {
-			for z := 0; z < r.Size.Z; z++ {
-				for x := 0; x < r.Size.X; x++ {
-					pidx := r.StateIndexAt(x, y, z)
-					if int(pidx) >= len(remap) {
-						pidx = 0
+		off := r.Origin.Sub(b.Min)
+		for y := range r.Size.Y {
+			for z := range r.Size.Z {
+				for x := range r.Size.X {
+					p := r.StateIndexAt(x, y, z)
+					if int(p) >= len(remap) {
+						p = 0
 					}
-					wl := Vec3{x + r.Origin.X - b.Min.X, y + r.Origin.Y - b.Min.Y, z + r.Origin.Z - b.Min.Z}
-					out.Blocks[out.Index(wl.X, wl.Y, wl.Z)] = remap[pidx]
+					out.Blocks[out.Index(x+off.X, y+off.Y, z+off.Z)] = remap[p]
 				}
+			}
+		}
+		for pos, e := range r.Entities {
+			if r.InBounds(pos.X, pos.Y, pos.Z) {
+				out.SetEntity(pos.X+off.X, pos.Y+off.Y, pos.Z+off.Z, e.Clone())
 			}
 		}
 	}
