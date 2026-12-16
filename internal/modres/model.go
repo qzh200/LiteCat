@@ -642,7 +642,8 @@ func (s *Store) buildElementQuads(info chainInfo, xDeg, yDeg int) []Quad {
 				p = [3]float64{p[0] / 16, p[1] / 16, p[2] / 16}
 				pts[i] = rotateBlockPoint(p, xDeg, yDeg)
 			}
-			q := Quad{Pts: pts, Tex: tex, TwoSided: true, Face: faceNameIndex(faceName), TintIndex: -1, Closed: closed}
+			_, hasOpposite := el.Faces[oppositeFace[faceName]]
+			q := Quad{Pts: pts, Tex: tex, TwoSided: !hasOpposite, Face: faceNameIndex(faceName), TintIndex: -1, Closed: closed}
 			if rf.TintIndex != nil {
 				q.TintIndex = *rf.TintIndex
 			}
@@ -681,6 +682,13 @@ func defaultFaceUV(from, to [3]float64, face string) [4]float64 {
 		return [4]float64{16 - z1, 16 - y1, 16 - z0, 16 - y0}
 	}
 }
+
+var oppositeFace = map[string]string{
+	"east": "west", "west": "east",
+	"up": "down", "down": "up",
+	"north": "south", "south": "north",
+}
+
 func faceNameIndex(name string) int {
 	switch name {
 	case "east":

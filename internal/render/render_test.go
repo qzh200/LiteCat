@@ -292,6 +292,34 @@ func TestImageStrideCopy(t *testing.T) {
 	}
 }
 
+func TestRailQuadsRenderOppositeFacesSingleSided(t *testing.T) {
+	for _, st := range []model.BlockState{
+		state("minecraft:rail", "shape", "south_east", "waterlogged", "false"),
+		state("minecraft:rail", "shape", "north_south", "waterlogged", "false"),
+		state("minecraft:powered_rail", "shape", "ascending_north", "powered", "true", "waterlogged", "false"),
+	} {
+		m := buildBlockModel(st)
+		if len(m.quads) != 2 {
+			t.Fatalf("%s quads = %d, want 2", st, len(m.quads))
+		}
+		up, down := 0, 0
+		for _, q := range m.quads {
+			if q.TwoSided {
+				t.Fatalf("%s quad rendered two-sided: %+v", st, q)
+			}
+			n := quadNormal(q.Pts)
+			switch {
+			case n[1] > 0.2:
+				up++
+			case n[1] < -0.2:
+				down++
+			}
+		}
+		if up != 1 || down != 1 {
+			t.Fatalf("%s face normals up=%d down=%d", st, up, down)
+		}
+	}
+}
 func TestLeverWallFacingPositionAndHandle(t *testing.T) {
 	bounds := func(st model.BlockState) (baseMinZ, baseMaxZ, handleMinY, handleMaxY float64) {
 		m := buildBlockModel(st)

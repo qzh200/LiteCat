@@ -155,7 +155,7 @@ func TestLoadDirCreatesFolderReadsJarAndResolvesModels(t *testing.T) {
 	}
 	nonGrid, uvFound := false, false
 	for _, q := range custom.Quads {
-		if q.Tex != "demo:block/custom" || !q.TwoSided {
+		if q.Tex != "demo:block/custom" || q.TwoSided {
 			t.Fatalf("custom quad = %+v", q)
 		}
 		uvFound = uvFound || (q.HasUV && q.UV == [4]float64{0, 0, 8, 8} && q.UVRot == 1)
