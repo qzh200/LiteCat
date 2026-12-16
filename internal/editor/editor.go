@@ -237,6 +237,13 @@ func (a *App) ReplaceSelectedWithActive() int {
 	}
 	return a.ReplaceAll(a.Selected.State, a.ActiveBlock)
 }
+func (a *App) SetSelectedState(state model.BlockState) int {
+	if a.Selected == nil {
+		return 0
+	}
+	sel := a.Selected
+	return a.apply(sel.Region, sel.Local.X, sel.Local.Y, sel.Local.Z, state, "编辑方块")
+}
 func (a *App) push(b Batch) {
 	if len(b.Changes) > 0 {
 		a.undo = append(a.undo, b)

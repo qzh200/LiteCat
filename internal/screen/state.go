@@ -66,6 +66,9 @@ type State struct {
 	spectatorSpeed                                                                      float64
 	lastSpectator                                                                       time.Time
 	ExportFormat                                                                        model.Format
+	BlockEditOpen                                                                       bool
+	blockEditName, blockEditNewKey, blockEditNewValue, blockEditErr                     string
+	blockEditProps                                                                      []*blockEditProp
 	scene                                                                               *render.Scene
 	sceneDoc                                                                            *model.Document
 	sceneFilter                                                                         render.LayerFilter
@@ -101,6 +104,7 @@ func (s *State) bounds() model.Bounds {
 }
 func (s *State) syncAfterLoad() {
 	s.Camera, s.orbitCamera, s.spectatorSpeed, s.lastSpectator, s.spectatorFocusPending, s.spectatorLockPending, s.pointerLocked, s.pointerSeen, s.LayerMode, s.Query, s.Hover, s.dragActive, s.dragMode, s.scene, s.signLayouts, s.frameValid, s.sceneDirty, s.needsFrame, s.LastAction, s.Layer = render.DefaultCamera(), render.DefaultCamera(), 0, time.Time{}, false, false, false, false, LayerAll, "", nil, false, dragNone, nil, nil, false, true, true, "", 0
+	s.BlockEditOpen, s.blockEditName, s.blockEditNewKey, s.blockEditNewValue, s.blockEditErr, s.blockEditProps = false, "", "", "", "", nil
 	when(s.hasDoc(), func() {
 		b := s.bounds()
 		s.Layer = choose(b.Valid, clampInt(topmostNonEmptyLayer(s.App.Doc), 0, max(b.Size().Y-1, 0)), 0)

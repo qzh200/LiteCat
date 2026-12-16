@@ -47,6 +47,7 @@ func (s *State) view(c *ui.Context) {
 		bodyH := winH - headerHeight - 2*bodyPad
 		ui.Row(c).Grow(1).Basis(0).MinHeight(0).Padding(bodyPad).Gap(bodyGap).AlignItems(ui.Stretch).Children(func() { s.leftSidebar(c, tk, bodyH); s.buildViewport(c, tk, winW, winH); s.rightSidebar(c, tk, bodyH) })
 		s.flushToasts(c)
+		s.blockEditorModal(c, tk)
 		s.exportModal(c, tk)
 		feedback.ToastHost(c, feedback.ToastHostProps{Placement: feedback.ToastBottomRight})
 	})
@@ -276,7 +277,6 @@ func (s *State) rightSidebar(c *ui.Context, tk *theme.Tokens, bodyH int) {
 			when(s.hasDoc() && len(s.App.Doc.Issues) > 0, func() { s.issuesCard(c, tk) })
 			s.toolCard(c, tk)
 			s.selectionCard(c, tk)
-			when(s.hasDoc() && len(s.App.Doc.Regions) > 0, func() { s.regionsCard(c, tk) })
 		})
 	})
 	scroll.Width(rightWidth).Height(float32(bodyH)).Shrink(0)
@@ -332,7 +332,7 @@ func (s *State) selectionCard(c *ui.Context, tk *theme.Tokens) {
 	card(c, tk, "选中方块", lucide.MousePointer2(), func() {
 		sel := s.App.Selected
 		if sel == nil {
-			ui.Text(c, "点击视口中的方块查看名称、属性与坐标。").FontSize(12).TextColor(tk.TextTertiary)
+			ui.Text(c, "点击视口中的方块查看或编辑名称、属性与坐标。").FontSize(12).TextColor(tk.TextTertiary)
 			return
 		}
 		st := sel.State
@@ -356,6 +356,9 @@ func (s *State) selectionCard(c *ui.Context, tk *theme.Tokens) {
 					ui.Text(c, fmt.Sprintf("…还有 %d 个属性", len(keys)-limit)).FontSize(10.5).TextColor(tk.TextTertiary)
 				})
 			})
+		}
+		if btn := iconTextButton(c, lucide.SquarePen(), "详细编辑方块信息", action.Default, theme.Middle); btn.Clicked() {
+			s.openBlockEditor()
 		}
 		coordRow := func(label string, v model.Vec3) {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -395,26 +398,6 @@ func (s *State) selectionCard(c *ui.Context, tk *theme.Tokens) {
 				}
 				s.needsFrame = true
 			}
-		})
-	})
-}
-func (s *State) regionsCard(c *ui.Context, tk *theme.Tokens) {
-	card(c, tk, "区域", lucide.Boxes(), func() {
-		regions := s.App.Doc.Regions
-		limit := min(len(regions), 8)
-		for i, r := range regions[:limit] {
-			name := choose(r.Name == "", fmt.Sprintf("Region %d", i+1), r.Name)
-			ui.Column(c).Gap(2).Padding(7, 9).Radius(9).Background(subtleFill(tk)).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-					ui.Text(c, truncateRunes(name, 20)).FontSize(12).FontWeight(600).TextColor(tk.Text).SingleLine()
-					ui.Spacer(c).Grow(1)
-					ui.Text(c, fmt.Sprintf("%d × %d × %d", r.Size.X, r.Size.Y, r.Size.Z)).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
-				})
-				ui.Text(c, fmt.Sprintf("原点 (%d, %d, %d) · %s 个方块", r.Origin.X, r.Origin.Y, r.Origin.Z, formatCount(r.NonAirCount()))).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
-			})
-		}
-		when(len(regions) > limit, func() {
-			ui.Text(c, fmt.Sprintf("…还有 %d 个区域", len(regions)-limit)).FontSize(11).TextColor(tk.TextTertiary)
 		})
 	})
 }

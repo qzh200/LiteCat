@@ -535,6 +535,56 @@ func TestPanDirectionAndZoomStability(t *testing.T) {
 	wheel(tt, x, y, 0, -120)
 	ok(t, st.Camera.Zoom > zoom0, "wheel up did not zoom in: %v -> %v", zoom0, st.Camera.Zoom)
 }
+func TestBlockEditorEditsSelectedAndRegionCardHidden(t *testing.T) {
+	doc := model.NewDocument(model.FormatLitematic)
+	r := model.EmptyRegion("TestRegion", model.Vec3{}, model.Vec3{X: 1, Y: 1, Z: 1})
+	r.Blocks[0] = r.Intern(model.BlockState{Name: "minecraft:oak_stairs", Props: map[string]string{"facing": "north", "half": "bottom"}})
+	doc.AddRegion(r)
+	st, tt, _, _ := newStateWithDoc(t, doc, "edit.litematic")
+	ok(t, !tt.HasText("TestRegion"), "region card still shown: %v", tt.Texts())
+	click(t, tt, "选择")
+	clickWorld(t, tt, st, model.Vec3{X: 0, Y: 0, Z: 0})
+	ok(t, st.App.Selected != nil, "block not selected")
+	click(t, tt, "详细编辑方块信息")
+	settle(tt, 200*time.Millisecond)
+	ok(t, st.BlockEditOpen, "block editor did not open")
+	has(t, tt, "编辑方块信息", "方块 ID", "状态属性", "facing", "half")
+	fieldByLabel := func(label string) ui.Rect {
+		info, found := tt.AccessByRole(ui.RoleTextField, label)
+		ok(t, found, "text field %q missing", label)
+		return info.Bounds
+	}
+	clickAt := func(rect ui.Rect) { tt.ClickAt(rect.X+rect.W/2, rect.Y+rect.H/2); tt.Frame() }
+	clickAt(fieldByLabel("新属性名"))
+	tt.Type("powered")
+	clickAt(fieldByLabel("新属性值"))
+	tt.Type("true")
+	click(t, tt, "添加属性")
+	has(t, tt, "powered", "3 项")
+	click(t, tt, "应用")
+	settle(tt, 200*time.Millisecond)
+	ok(t, !st.BlockEditOpen, "editor stayed open after apply")
+	got := cellState(st, 0, 0, 0, 0)
+	ok(t, got.Props["powered"] == "true" && got.Props["facing"] == "north", "edited state = %v", got)
+	ok(t, st.App.CanUndo() && st.App.Dirty, "edit not undoable/dirty")
+	click(t, tt, "详细编辑方块信息")
+	settle(tt, 200*time.Millisecond)
+	click(t, tt, "删除属性 powered")
+	has(t, tt, "2 项")
+	st.blockEditName = "bad[name"
+	click(t, tt, "应用")
+	settle(tt, 150*time.Millisecond)
+	ok(t, st.BlockEditOpen, "invalid id closed editor")
+	has(t, tt, "方块 ID 不能为空或包含 [ ]")
+	st.blockEditName = "minecraft:spruce_stairs"
+	click(t, tt, "应用")
+	settle(tt, 200*time.Millisecond)
+	ok(t, !st.BlockEditOpen, "editor stayed open after valid apply")
+	got = cellState(st, 0, 0, 0, 0)
+	ok(t, got.Name == "minecraft:spruce_stairs" && got.Props["powered"] == "" && got.Props["facing"] == "north", "edited state = %v", got)
+	click(t, tt, "撤销")
+	eq(t, cellState(st, 0, 0, 0, 0).Name, "minecraft:oak_stairs")
+}
 func TestExampleFilesOpenAndRender(t *testing.T) {
 	dir := filepath.Join("..", "..", "example")
 	entries, err := os.ReadDir(dir)
