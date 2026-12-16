@@ -3,10 +3,24 @@ package render
 import (
 	"image"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"litecat/internal/model"
+	"litecat/internal/modres"
 )
+
+func TestMain(m *testing.M) {
+	store, err := modres.LoadOfficialDir(filepath.Join("..", "testdata", "mc"))
+	if err != nil {
+		panic(err)
+	}
+	modres.SetVanillaStore(store)
+	code := m.Run()
+	modres.SetVanillaStore(nil)
+	os.Exit(code)
+}
 
 func solidDoc(size model.Vec3, state model.BlockState) *model.Document {
 	doc := model.NewDocument(model.FormatLitematic)

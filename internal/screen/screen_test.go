@@ -7,7 +7,6 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"litecat/internal/assets"
 	"litecat/internal/editor"
 	"litecat/internal/formats"
 	"litecat/internal/gamedata"
@@ -90,7 +89,11 @@ func drag(tt *ui.Tester, b int, x1, y1, x2, y2 float32) {
 }
 func useScreenTestVanilla(t *testing.T) {
 	t.Helper()
-	modres.SetVanillaStore(modres.LoadModelFS(assets.MCModels, "mcmodels", "minecraft"))
+	store, err := modres.LoadOfficialDir(filepath.Join("..", "testdata", "mc"))
+	if err != nil {
+		t.Fatalf("LoadOfficialDir: %v", err)
+	}
+	modres.SetVanillaStore(store)
 	t.Cleanup(func() { modres.SetVanillaStore(nil) })
 }
 

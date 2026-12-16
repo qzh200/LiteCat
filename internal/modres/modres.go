@@ -9,7 +9,6 @@ import (
 	"image"
 	"image/png"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -92,39 +91,6 @@ func Generation() uint64 {
 	return active.generation
 }
 func Summary() Report { return Active().report }
-func LoadModelFS(fsys fs.FS, root, ns string) *Store {
-	s := newStore(0)
-	s.vanilla = true
-	if fsys == nil || ns == "" {
-		return s
-	}
-	root = strings.Trim(strings.ReplaceAll(root, "\\", "/"), "/")
-	_ = fs.WalkDir(fsys, root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".json") {
-			return nil
-		}
-		rel := strings.ReplaceAll(path, "\\", "/")
-		if root != "" && root != "." {
-			rel = strings.TrimPrefix(rel, root+"/")
-		}
-		data, err := fs.ReadFile(fsys, path)
-		if err != nil || len(data) > 4<<20 {
-			return nil
-		}
-		switch {
-		case strings.HasPrefix(rel, "blockstates/"):
-			if b := strings.TrimSuffix(strings.TrimPrefix(rel, "blockstates/"), ".json"); b != "" {
-				s.states[ns+":"+b] = data
-			}
-		case strings.HasPrefix(rel, "models/"):
-			if m := strings.TrimSuffix(strings.TrimPrefix(rel, "models/"), ".json"); m != "" {
-				s.models[ns+":"+m] = data
-			}
-		}
-		return nil
-	})
-	return s
-}
 func Reset() {
 	globalMu.Lock()
 	generation++

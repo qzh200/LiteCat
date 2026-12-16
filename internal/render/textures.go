@@ -1,12 +1,9 @@
 package render
 
 import (
-	"bytes"
 	"hash/fnv"
 	"image"
 	"image/color"
-	_ "image/png"
-	"litecat/internal/assets"
 	"litecat/internal/model"
 	"litecat/internal/modres"
 	"math"
@@ -170,19 +167,9 @@ func isNearGray(raw *[256]RGBA) bool {
 }
 func officialImage(name string) image.Image {
 	if st := modres.VanillaStore(); st != nil {
-		if img := st.Texture("minecraft:block/" + name); img != nil {
-			return img
-		}
+		return st.Texture("minecraft:block/" + name)
 	}
-	data, err := assets.MCTextures.ReadFile("mctex/block/" + name + ".png")
-	if err != nil {
-		return nil
-	}
-	img, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil
-	}
-	return img
+	return nil
 }
 func officialRaw(name string) (*[256]RGBA, bool) {
 	key := assetPrefix() + name

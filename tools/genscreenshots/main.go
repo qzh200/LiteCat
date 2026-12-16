@@ -5,7 +5,6 @@ import "os"
 import "path/filepath"
 import "time"
 import "github.com/egoist/mygo/ui"
-import "litecat/internal/assets"
 import "litecat/internal/editor"
 import "litecat/internal/gamedata"
 import "litecat/internal/model"
@@ -59,7 +58,11 @@ func main() {
 		panic(err)
 	}
 	st.UseVersionManager(manager)
-	modres.SetVanillaStore(modres.LoadModelFS(assets.MCModels, "mcmodels", "minecraft"))
+	official, err := modres.LoadOfficialDir(filepath.Join("internal", "testdata", "mc"))
+	if err != nil {
+		panic(err)
+	}
+	modres.SetVanillaStore(official)
 	tt := ui.NewTester(screen.View(st), w, h)
 	save(tt, dir, "ui-light.png")
 	app.Tool = editor.ToolPaint

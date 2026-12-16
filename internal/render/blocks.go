@@ -1,13 +1,11 @@
 package render
 
 import (
-	"litecat/internal/assets"
 	"litecat/internal/model"
 	"litecat/internal/modres"
 	"math"
 	"strconv"
 	"strings"
-	"sync"
 )
 
 type blockModel struct {
@@ -20,30 +18,14 @@ type blockModel struct {
 	signBack   SignPlane
 }
 
-var embeddedVanillaStore = sync.OnceValue(func() *modres.Store {
-	return modres.LoadModelFS(assets.MCModels, "mcmodels", "minecraft")
-})
-
-func vanillaStore() *modres.Store {
-	if st := modres.VanillaStore(); st != nil {
-		return st
-	}
-	return embeddedVanillaStore()
-}
-
 func buildBlockModel(st model.BlockState) blockModel {
 	ns, base := splitBlockName(st.Name)
 	if base == "" {
 		return fallbackModel(st)
 	}
 	if ns == "minecraft" {
-		if m, ok := jsonModel(vanillaStore(), ns, st, base); ok {
+		if m, ok := jsonModel(modres.VanillaStore(), ns, st, base); ok {
 			return m
-		}
-		if modres.VanillaStore() != nil {
-			if m, ok := jsonModel(embeddedVanillaStore(), ns, st, base); ok {
-				return m
-			}
 		}
 	} else if m, ok := jsonModel(modres.Active(), ns, st, base); ok {
 		return m

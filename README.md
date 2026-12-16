@@ -7,7 +7,7 @@
 ## 功能
 
 - **格式**：`.litematic`（v6 写出，X 最快索引、负尺寸归一化、跨 long 位流、稀疏 BlockStates）、`.schem`（v1/v2/v3 读取，v2 写出）、`.schematic`（旧版 ID/元数据映射与精确往返）、`.nbt` 结构文件；解析警告在界面中展示；损坏/截断输入报错。
-- **MC 版本资源**：运行时可在左下角方块列表中选择 Minecraft 版本，从 bangbang93 镜像源或 Mojang 官方源下载该版本客户端中的 blockstates、方块模型、方块/实体贴图与语言文件，解压到 `versions/<版本号>/assets/minecraft` 并从该文件夹读取官方方块；默认先走镜像源，失败自动切换官方源；未下载版本时方块列表不显示方块数据并提示下载，现有投影仍可回退内置贴图与模型（`internal/assets/mctex`、`internal/assets/mcmodels`，均 `go:embed`）渲染。
+- **MC 版本资源**：运行时可在左下角方块列表中选择 Minecraft 版本，从 bangbang93 镜像源或 Mojang 官方源下载该版本客户端中的 blockstates、方块模型、方块/实体贴图与语言文件，解压到 `versions/<版本号>/assets/minecraft` 并从该文件夹读取官方方块；默认先走镜像源，失败自动切换官方源；不内置任何 Minecraft 模型或贴图，未下载版本时方块列表不显示方块数据并提示下载，投影以占位形状/纯色渲染。
 - **3D 视口**：按当前版本的 blockstate/model JSON 解析几何、UV、旋转、`tintindex` 与透明；草/树叶/水染色、动画首帧、镂空裁剪、方向明暗与角落 AO、隐藏面剔除；左上工具栏含俯视/重置/视角/旁观模式。
 - **旁观模式**（`V`）：透视自由飞行相机，`W/A/S/D` 飞行、`空格/Shift` 升降、移动鼠标转向、滚轮调速、屏幕中心准星执行当前工具。
 - **模组资源**：启动扫描 `./mods`（或 `LITECAT_MODS`）中的 `.jar`/`.zip`/解压文件夹，读取 `assets/<ns>/lang`（中文名）、贴图、blockstates、方块模型（variants/multipart/父模型继承/纹理变量/元素旋转/UV）；左侧信息卡显示模组统计。
@@ -25,7 +25,7 @@
 
 ```
 cmd/litecat       原生窗口 + 文件对话框/系统主题 Host
-internal/assets   嵌入图标、贴图、官方 blockstates/models
+internal/assets   嵌入应用图标（不含 Minecraft 资源）
 internal/model    格式无关的 Document / Region / BlockState / BlockEntity
 internal/nbt      有序 Compound NBT 编解码（gzip/zlib/raw，512 MiB 上限）
 internal/formats  .litematic / .schem / .schematic / .nbt 编解码

@@ -1,11 +1,9 @@
 package render
 
 import (
-	"bytes"
 	"fmt"
 	"image"
 	"image/color"
-	"litecat/internal/assets"
 	"litecat/internal/model"
 	"litecat/internal/modres"
 	"math"
@@ -32,15 +30,7 @@ func entityImage(path string) *rawImage {
 		img = st.Texture(ref)
 	}
 	if img == nil {
-		data, err := assets.MCTextures.ReadFile("mctex/" + path)
-		if err != nil {
-			return nil
-		}
-		decoded, _, err := image.Decode(bytes.NewReader(data))
-		if err != nil {
-			return nil
-		}
-		img = decoded
+		return nil
 	}
 	b := img.Bounds()
 	raw := &rawImage{w: b.Dx(), h: b.Dy(), pix: make([]RGBA, b.Dx()*b.Dy())}

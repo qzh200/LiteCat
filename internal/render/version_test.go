@@ -35,8 +35,9 @@ func TestRuntimeVersionStoreOverridesVanillaModelsAndTextures(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadOfficialDir: %v", err)
 	}
+	prev := modres.VanillaStore()
 	modres.SetVanillaStore(store)
-	t.Cleanup(func() { modres.SetVanillaStore(nil) })
+	t.Cleanup(func() { modres.SetVanillaStore(prev) })
 
 	testBlock := model.BlockState{Name: "minecraft:test_block"}
 	if icon := TextureForIcon(testBlock); icon == nil || icon.Pix[0] != (RGBA{20, 220, 40, 255}) {
@@ -53,4 +54,5 @@ func TestRuntimeVersionStoreOverridesVanillaModelsAndTextures(t *testing.T) {
 	if icon := TextureForIcon(stone); icon == nil || icon.Pix[0] == (RGBA{20, 40, 220, 255}) {
 		t.Fatalf("stone icon stayed on version texture after reset: %+v", icon)
 	}
+	modres.SetVanillaStore(store)
 }
