@@ -2,32 +2,29 @@ package screen
 
 import (
 	"github.com/egoist/mygo/ui"
+	"image"
 	"litecat/internal/render"
 	"math"
-	"sync"
 )
 
-type faceBitmapKey struct {
-	tex   *render.Texture
-	shade int
-	ao    uint8
-}
-
-var (
-	faceBitmapMu    sync.Mutex
-	faceBitmapCache = map[faceBitmapKey]*ui.Bitmap{}
-)
-
-func faceBitmap(q *render.Quad) *ui.Bitmap {
-	key := faceBitmapKey{tex: q.Tex, shade: int(math.Round(q.Shade * 1000)), ao: q.AO[0] | q.AO[1]<<2 | q.AO[2]<<4 | q.AO[3]<<6}
-	faceBitmapMu.Lock()
-	defer faceBitmapMu.Unlock()
-	if bm, ok := faceBitmapCache[key]; ok {
-		return bm
+func (s *State) sceneBitmap(proj render.Projection) *ui.Bitmap {
+	w, h := proj.Width, proj.Height
+	if w <= 0 || h <= 0 {
+		return nil
 	}
-	bm := ui.NewBitmap(q.Tex.ShadedImage(q.Shade, q.AO)).Pixelated()
-	faceBitmapCache[key] = bm
-	return bm
+	if s.scenePix == nil || s.scenePix.Rect.Dx() != w || s.scenePix.Rect.Dy() != h {
+		s.scenePix = image.NewRGBA(image.Rect(0, 0, w, h))
+		s.sceneBm = ui.NewBitmap(s.scenePix).Pixelated()
+		s.sceneDirty = true
+	} else if s.sceneBm == nil {
+		s.sceneBm = ui.NewBitmap(s.scenePix).Pixelated()
+	}
+	if s.sceneDirty {
+		s.raster.RenderProjection(s.scenePix, s.scene, proj, render.DefaultRenderOptions())
+		s.sceneBm.Update(s.scenePix)
+		s.sceneDirty = false
+	}
+	return s.sceneBm
 }
 func linearTransform(a, b, c, d float64) (ui.Transform, bool) {
 	e, f := (a+d)*0.5, (a-d)*0.5
@@ -41,23 +38,6 @@ func linearTransform(a, b, c, d float64) (ui.Transform, bool) {
 	theta := (a2 - a1) * 0.5 * 180 / math.Pi
 	phi := (a2 + a1) * 0.5 * 180 / math.Pi
 	return ui.Rotation(float32(theta)).Then(ui.Scaling(float32(sx), float32(sy))).Then(ui.Rotation(float32(phi))), true
-}
-func quadAffine(pts [4][2]float64, r ui.Rect) (ui.Transform, float32, bool) {
-	tl, tr, bl := pts[3], pts[2], pts[0]
-	ux, uy, vx, vy := tr[0]-tl[0], tr[1]-tl[1], bl[0]-tl[0], bl[1]-tl[1]
-	edgeU, edgeV := math.Hypot(ux, uy), math.Hypot(vx, vy)
-	if edgeU < 0.05 && edgeV < 0.05 {
-		return ui.Transform{}, 0, false
-	}
-	size := float32((edgeU + edgeV) * 0.5)
-	if size < 1 {
-		size = 1
-	}
-	lin, ok := linearTransform(ux/float64(size), vx/float64(size), uy/float64(size), vy/float64(size))
-	if !ok {
-		return ui.Transform{}, 0, false
-	}
-	return lin.Then(ui.Translation(float32(r.X)+float32(tl[0]), float32(r.Y)+float32(tl[1]))), size, true
 }
 func dot3(a, b [3]float64) float64    { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2] }
 func sub3(a, b [3]float64) [3]float64 { return [3]float64{a[0] - b[0], a[1] - b[1], a[2] - b[2]} }
@@ -104,44 +84,13 @@ func projectiveFace(proj render.Projection, tl, tr, bl [3]float64, localW, local
 	t := lin.Then(rot).Then(ui.Translation3D(float32(f*baseX), float32(-f*baseY), float32(1-baseZ))).Then(ui.Perspective(1)).Then(ui.Translation(cx, cy))
 	return t, true
 }
-func projectiveQuad(proj render.Projection, q *render.Quad, r ui.Rect) (ui.Transform, float32, bool) {
-	tl, tr, bl := q.World[3], q.World[2], q.World[0]
-	_, _, baseZ := proj.CameraSpace(tl[0], tl[1], tl[2])
-	_, _, uz := camVec(proj, sub3(tr, tl))
-	_, _, vz := camVec(proj, sub3(bl, tl))
-	f := proj.Focal / proj.PixelScale
-	zcCenter := math.Max(0.05, baseZ+0.5*(uz+vz))
-	edgeU := math.Sqrt(dot3(sub3(tr, tl), sub3(tr, tl)))
-	edgeV := math.Sqrt(dot3(sub3(bl, tl), sub3(bl, tl)))
-	sizeF := f * (edgeU + edgeV) * 0.5 / zcCenter
-	sizeF = choose(!(sizeF >= 1), 1.0, choose(sizeF > 4096, 4096.0, sizeF))
-	size := float32(sizeF)
-	t, ok := projectiveFace(proj, tl, tr, bl, float64(size), float64(size), r)
-	return t, size, ok
-}
 func (s *State) drawScene(p *ui.Painter, r ui.Rect, proj render.Projection) {
-	quads, truncated := render.ProjectQuads(s.scene, proj)
-	s.drawTruncated = truncated
-	for qi := range quads {
-		q := &quads[qi]
-		if q.Text != nil {
-			s.drawSignText(p, r, proj, q)
-			continue
-		}
-		bm := faceBitmap(q)
-		if bm == nil {
-			continue
-		}
-		tr, size, ok := quadAffine(q.Pts, r)
-		if proj.Perspective {
-			tr, size, ok = projectiveQuad(proj, q, r)
-		}
-		if !ok {
-			continue
-		}
-		p.Transform(tr, 0, 0, func() {
-			p.ImageRegion(bm, ui.Rect{W: 16, H: 16}, ui.Rect{W: size, H: size}, ui.ImageOptions{})
-		})
+	if bm := s.sceneBitmap(proj); bm != nil {
+		p.Image(bm, r, ui.FillBox)
+	}
+	for _, q := range render.ProjectSigns(s.scene, proj) {
+		qq := q
+		s.drawSignText(p, r, proj, &qq)
 	}
 }
 
@@ -165,7 +114,7 @@ func (s *State) signLayout(text string, size float32) *ui.TextLayout {
 	s.signLayouts[key] = l
 	return l
 }
-func (s *State) drawSignText(p *ui.Painter, r ui.Rect, proj render.Projection, q *render.Quad) {
+func (s *State) drawSignText(p *ui.Painter, r ui.Rect, proj render.Projection, q *render.SignQuad) {
 	tl, tr, bl := q.Pts[3], q.Pts[2], q.Pts[0]
 	ux, uy, vx, vy := tr[0]-tl[0], tr[1]-tl[1], bl[0]-tl[0], bl[1]-tl[1]
 	w, h := math.Hypot(ux, uy), math.Hypot(vx, vy)

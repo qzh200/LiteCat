@@ -230,6 +230,7 @@ func lavaModel() blockModel {
 	m.fullOpaque = opaqueFaces("lava", faces)
 	return m
 }
+
 const (
 	chestEdgeTop uint8 = 1 << iota
 	chestEdgeBottom

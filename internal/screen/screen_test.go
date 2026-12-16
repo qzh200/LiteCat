@@ -386,17 +386,17 @@ func TestProjectiveQuadMatchesProjectionCorners(t *testing.T) {
 	dir := [3]float64{math.Cos(pitch) * math.Sin(yaw), math.Sin(pitch), math.Cos(pitch) * math.Cos(yaw)}
 	proj := render.BuildProjection(model.Bounds{}, render.Camera{Spectator: true, Yaw: yaw, Pitch: pitch, Eye: [3]float64{0.5 + dir[0]*4, 0.5 + dir[1]*4, 1 + dir[2]*4}}, 400, 300, 1)
 	world := [4][3]float64{{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}}
-	q := &render.Quad{World: world}
+	q := &render.SignQuad{World: world}
 	white := image.NewRGBA(image.Rect(0, 0, 16, 16))
 	copy(white.Pix, bytes.Repeat([]byte{255}, len(white.Pix)))
 	bm := ui.NewBitmap(white)
-	draw := func(p *ui.Painter, r ui.Rect, quad *render.Quad, pj render.Projection) {
+	draw := func(p *ui.Painter, r ui.Rect, quad *render.SignQuad, pj render.Projection) {
 		p.Fill(r, ui.RGB(0, 0, 0), 0)
-		tr, size, ok := projectiveQuad(pj, quad, r)
+		tr, ok := projectiveFace(pj, quad.World[3], quad.World[2], quad.World[0], 1, 1, r)
 		if !ok {
 			return
 		}
-		p.Transform(tr, 0, 0, func() { p.ImageRegion(bm, ui.Rect{W: 16, H: 16}, ui.Rect{W: size, H: size}, ui.ImageOptions{}) })
+		p.Transform(tr, 0, 0, func() { p.ImageRegion(bm, ui.Rect{W: 16, H: 16}, ui.Rect{W: 1, H: 1}, ui.ImageOptions{}) })
 	}
 	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) { draw(p, r, q, proj) }) }, 400, 300)
 	tt.Frame()
@@ -424,7 +424,7 @@ func TestProjectiveQuadMatchesProjectionCorners(t *testing.T) {
 		ok(t, img.RGBAAt(x, y).R <= 60, "outside corner %v unexpectedly white at (%d,%d)", w, x, y)
 	}
 	floorProj := render.BuildProjection(model.Bounds{}, render.Camera{Spectator: true, Yaw: 0, Pitch: 0, Eye: [3]float64{0, 0.5, 0}}, 400, 300, 1)
-	floor := &render.Quad{World: [4][3]float64{{-4, 0, -2}, {4, 0, -2}, {4, 0, 1}, {-4, 0, 1}}}
+	floor := &render.SignQuad{World: [4][3]float64{{-4, 0, -2}, {4, 0, -2}, {4, 0, 1}, {-4, 0, 1}}}
 	tt2 := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) { draw(p, r, floor, floorProj) })
 	}, 400, 300)

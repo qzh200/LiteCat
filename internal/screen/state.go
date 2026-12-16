@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
+	"image"
 	"litecat/internal/editor"
 	"litecat/internal/model"
 	"litecat/internal/render"
@@ -73,9 +74,12 @@ type State struct {
 	Hover                                                                               *render.Hit
 	Toasts                                                                              []ToastSpec
 	spectatorFocusPending, spectatorLockPending, pointerLocked, pointerSeen, ExportOpen bool
-	frameValid, drawTruncated, dragActive, pressMoved, needsFrame                       bool
+	frameValid, sceneDirty, dragActive, pressMoved, needsFrame                          bool
 	Layer, dragMode, dragButton, frameW, frameH                                         int
 	pointerX, pointerY, pressX, pressY, lastX, lastY                                    float32
+	scenePix                                                                            *image.RGBA
+	sceneBm                                                                             *ui.Bitmap
+	raster                                                                              render.Renderer
 }
 
 func NewState(app *editor.App, store editor.Store, host Host) *State {
@@ -96,7 +100,7 @@ func (s *State) bounds() model.Bounds {
 	return s.App.Doc.Bounds()
 }
 func (s *State) syncAfterLoad() {
-	s.Camera, s.orbitCamera, s.spectatorSpeed, s.lastSpectator, s.spectatorFocusPending, s.spectatorLockPending, s.pointerLocked, s.pointerSeen, s.LayerMode, s.Query, s.Hover, s.dragActive, s.dragMode, s.scene, s.signLayouts, s.frameValid, s.needsFrame, s.LastAction, s.Layer = render.DefaultCamera(), render.DefaultCamera(), 0, time.Time{}, false, false, false, false, LayerAll, "", nil, false, dragNone, nil, nil, false, true, "", 0
+	s.Camera, s.orbitCamera, s.spectatorSpeed, s.lastSpectator, s.spectatorFocusPending, s.spectatorLockPending, s.pointerLocked, s.pointerSeen, s.LayerMode, s.Query, s.Hover, s.dragActive, s.dragMode, s.scene, s.signLayouts, s.frameValid, s.sceneDirty, s.needsFrame, s.LastAction, s.Layer = render.DefaultCamera(), render.DefaultCamera(), 0, time.Time{}, false, false, false, false, LayerAll, "", nil, false, dragNone, nil, nil, false, true, true, "", 0
 	when(s.hasDoc(), func() {
 		b := s.bounds()
 		s.Layer = choose(b.Valid, clampInt(topmostNonEmptyLayer(s.App.Doc), 0, max(b.Size().Y-1, 0)), 0)
@@ -113,9 +117,9 @@ func (s *State) setBrush(st model.BlockState) {
 	s.needsFrame = true
 }
 func (s *State) invalidateScene() {
-	s.scene, s.signLayouts, s.frameValid, s.Hover, s.needsFrame = nil, nil, false, nil, true
+	s.scene, s.signLayouts, s.frameValid, s.sceneDirty, s.Hover, s.needsFrame = nil, nil, false, true, nil, true
 }
-func (s *State) invalidateCamera() { s.frameValid, s.needsFrame = false, true }
+func (s *State) invalidateCamera() { s.frameValid, s.sceneDirty, s.needsFrame = false, true, true }
 func topmostNonEmptyLayer(doc *model.Document) int {
 	if doc == nil {
 		return 0
@@ -278,11 +282,11 @@ func (s *State) ensureFrame(dipW, dipH int) {
 	when(s.bounds().Size().Y > 0, func() { s.Layer = clampInt(s.Layer, 0, s.bounds().Size().Y-1) })
 	filter := s.layerFilter()
 	when(s.scene == nil || s.sceneDoc != s.App.Doc || s.sceneFilter != filter, func() {
-		s.scene, s.sceneDoc, s.sceneFilter, s.frameValid = render.BuildScene(s.App.Doc, filter), s.App.Doc, filter, false
+		s.scene, s.sceneDoc, s.sceneFilter, s.frameValid, s.sceneDirty = render.BuildScene(s.App.Doc, filter), s.App.Doc, filter, false, true
 	})
 	if !s.frameValid || s.frameW != dipW || s.frameH != dipH {
 		s.frame = render.Frame{Projection: render.BuildProjection(s.bounds(), s.Camera, dipW, dipH, 1), Truncated: s.scene != nil && s.scene.Truncated}
-		s.frameW, s.frameH, s.frameValid = dipW, dipH, true
+		s.frameW, s.frameH, s.frameValid, s.sceneDirty = dipW, dipH, true, true
 	}
 }
 func (s *State) pickAt(x, y float32) (render.Hit, bool) {

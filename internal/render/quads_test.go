@@ -7,63 +7,31 @@ import (
 	"litecat/internal/model"
 )
 
-func TestProjectQuads(t *testing.T) {
-	palette := []model.BlockState{
-		model.AirState(),
-		{Name: "minecraft:stone"},
-		{Name: "minecraft:dirt"},
-		{Name: "minecraft:glass"},
-	}
-	blocks := make([]uint32, 3*2*3)
-	for i := range blocks {
-		blocks[i] = uint32(1 + i%3)
-	}
-	blocks[9] = 3
-	reg, err := model.NewRegion("r", model.Vec3{}, model.Vec3{X: 3, Y: 2, Z: 3}, palette, blocks)
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc := &model.Document{Regions: []*model.Region{reg}}
+func TestProjectSignsCullsAndProjects(t *testing.T) {
+	doc := model.NewDocument(model.FormatLitematic)
+	r := model.EmptyRegion("r", model.Vec3{}, model.Vec3{X: 1, Y: 2, Z: 1})
+	r.SetLocal(0, 0, 0, r.Intern(state("minecraft:oak_sign", "rotation", "0", "waterlogged", "false")))
+	r.SetEntity(0, 0, 0, &model.BlockEntity{
+		ID:   "minecraft:sign",
+		Sign: &model.SignData{Front: model.SignText{Lines: [4]string{"hi", "", "", ""}}},
+	})
+	doc.AddRegion(r)
 	scene := BuildScene(doc, LayerFilter{})
-	proj := BuildProjection(doc.Bounds(), DefaultCamera(), 800, 600, 1)
-	quads, truncated := ProjectQuads(scene, proj)
-	if truncated {
-		t.Fatal("small scene unexpectedly truncated")
+	if len(scene.Voxels) != 1 || scene.Voxels[0].Sign == nil {
+		t.Fatalf("sign scene voxels = %+v", scene.Voxels)
 	}
-	if len(quads) == 0 {
-		t.Fatal("no projected quads")
+	proj := BuildProjection(doc.Bounds(), Camera{Yaw: 0, Pitch: 0.2, Zoom: 1}, 400, 300, 1)
+	quads := ProjectSigns(scene, proj)
+	if len(quads) != 1 || quads[0].Text == nil || quads[0].Text.Lines[0] != "hi" {
+		t.Fatalf("front signs = %+v", quads)
 	}
-	for qi := range quads {
-		q := &quads[qi]
-		if q.Tex == nil {
-			t.Fatalf("quad %d has nil texture", qi)
-		}
-		for _, pt := range q.Pts {
-			if math.IsNaN(pt[0]) || math.IsNaN(pt[1]) || math.IsInf(pt[0], 0) || math.IsInf(pt[1], 0) {
-				t.Fatalf("quad %d has non-finite point %v", qi, pt)
-			}
+	for _, pt := range quads[0].Pts {
+		if math.IsNaN(pt[0]) || math.IsNaN(pt[1]) || math.IsInf(pt[0], 0) || math.IsInf(pt[1], 0) {
+			t.Fatalf("sign point = %v", pt)
 		}
 	}
-}
-
-func TestShadedImagePreservesAlphaAndShadesAO(t *testing.T) {
-	tex := &Texture{}
-	for i := range tex.Pix {
-		tex.Pix[i] = RGBA{R: 200, G: 200, B: 200, A: 255}
-	}
-	tex.Pix[0].A = 0
-	tex.Pix[1].A = 128
-	img := tex.ShadedImage(1.0, [4]uint8{0, 3, 3, 3})
-	if img.Pix[3] != 0 {
-		t.Fatalf("transparent pixel alpha changed: %d", img.Pix[3])
-	}
-	if img.Pix[7] != 128 {
-		t.Fatalf("translucent pixel alpha changed: %d", img.Pix[7])
-	}
-	// Pixel (8,8) is centre, blending AO 3 (TL/TR) and 0 (BL) to 1 or 2.
-	centre := img.Pix[img.PixOffset(8, 8)]
-	bright := img.Pix[img.PixOffset(12, 2)]
-	if centre >= bright {
-		t.Fatalf("AO/shade did not darken centre: centre=%d bright=%d", centre, bright)
+	back := BuildProjection(doc.Bounds(), Camera{Yaw: math.Pi, Pitch: 0.2, Zoom: 1}, 400, 300, 1)
+	if got := ProjectSigns(scene, back); len(got) != 0 {
+		t.Fatalf("back-facing signs = %+v", got)
 	}
 }

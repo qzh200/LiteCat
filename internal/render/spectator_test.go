@@ -78,23 +78,20 @@ func TestSpectatorProjectionCenterAndRay(t *testing.T) {
 	}
 }
 
-func TestSpectatorProjectQuadsCullsByEye(t *testing.T) {
+func TestSpectatorRenderCullsByEye(t *testing.T) {
 	doc := blockDoc(model.Vec3{X: 1, Y: 1, Z: 1}, "minecraft:stone")
 	scene := BuildScene(doc, LayerFilter{})
-	proj := BuildProjection(doc.Bounds(), Camera{Spectator: true, Eye: [3]float64{0.5, 0.5, 4}}, 400, 300, 1)
-	quads, _ := ProjectQuads(scene, proj)
-	if len(quads) != 1 {
-		t.Fatalf("from +Z only the +Z face should show, got %d", len(quads))
+	front := Render(scene, Camera{Spectator: true, Eye: [3]float64{0.5, 0.5, 4}}, 100, 100, 1, DefaultRenderOptions())
+	if front.FacesDrawn != 1 {
+		t.Fatalf("from +Z only the +Z face should show, got %d", front.FacesDrawn)
 	}
-	for _, q := range quads {
-		for ci := range 4 {
-			if q.World[ci][2] != 1 || math.IsNaN(q.Pts[ci][0]) || math.IsNaN(q.Pts[ci][1]) {
-				t.Fatalf("bad quad corner %v / %v", q.World[ci], q.Pts[ci])
-			}
+	inside := Render(scene, Camera{Spectator: true, Eye: [3]float64{0.5, 0.5, 0.5}}, 100, 100, 1, DefaultRenderOptions())
+	if inside.FacesDrawn != 0 {
+		t.Fatalf("faces with eye inside cube should be skipped, got %d", inside.FacesDrawn)
+	}
+	for i := 3; i < len(inside.Image.Pix); i += 4 {
+		if inside.Image.Pix[i] != 0 {
+			t.Fatal("inside view drew pixels")
 		}
-	}
-	inside := BuildProjection(doc.Bounds(), Camera{Spectator: true, Eye: [3]float64{0.5, 0.5, 0.5}}, 400, 300, 1)
-	if got, _ := ProjectQuads(scene, inside); len(got) != 0 {
-		t.Fatalf("faces with eye inside cube should be skipped, got %d", len(got))
 	}
 }

@@ -82,7 +82,7 @@ func (s *State) viewportToolbar(c *ui.Context, tk *theme.Tokens) {
 		actionButton(c, lucide.ZoomIn(), action.ActionIconProps{Size: theme.Small, Title: choose(s.Camera.Spectator, "加速", "放大")}, false, func() { s.zoomBy(1.25) })
 		actionButton(c, lucide.ZoomOut(), action.ActionIconProps{Size: theme.Small, Title: choose(s.Camera.Spectator, "减速", "缩小")}, false, func() { s.zoomBy(0.8) })
 		ui.Spacer(c).Grow(1)
-		when((s.scene != nil && s.scene.Truncated) || s.drawTruncated, func() {
+		when(s.scene != nil && s.scene.Truncated, func() {
 			pill(c, "方块过多，已简化显示", ui.RGBA(255, 180, 0, 0.16), tk.Warning)
 			ui.Box(c).Width(4)
 		})

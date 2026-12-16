@@ -133,14 +133,18 @@ func TestModBlockModelsTexturesIconsAndScene(t *testing.T) {
 	if len(scene.Voxels) != 1 || len(scene.Shapes[scene.Voxels[0].ShapeID].Quads) != 6 {
 		t.Fatalf("custom scene = %+v", scene)
 	}
-	quads, _ := ProjectQuads(scene, BuildProjection(scene.Bounds, Camera{Yaw: 0.7, Pitch: 0.6, Zoom: 1}, 400, 300, 1))
-	if len(quads) == 0 {
-		t.Fatal("custom model projected no quads")
+	fr := Render(scene, DefaultCamera(), 128, 128, 1, DefaultRenderOptions())
+	if fr.FacesDrawn == 0 {
+		t.Fatal("custom model rendered no faces")
 	}
-	for _, q := range quads {
-		if q.Tex == nil || q.Tex.Pix[0] != teal {
-			t.Fatal("custom projected texture is not teal")
+	tealSeen := false
+	for i := 0; i+3 < len(fr.Image.Pix); i += 4 {
+		if fr.Image.Pix[i+3] != 0 && fr.Image.Pix[i] == teal.R && fr.Image.Pix[i+1] == teal.G && fr.Image.Pix[i+2] == teal.B {
+			tealSeen = true
 		}
+	}
+	if !tealSeen {
+		t.Fatal("custom model rendered without its teal texture")
 	}
 	cross := state("cross")
 	if cm2 := buildBlockModel(cross); len(cm2.quads) != 2 || !cm2.quads[0].TwoSided || !cm2.quads[1].TwoSided {
