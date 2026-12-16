@@ -15,6 +15,8 @@
   <img alt="UI" src="https://img.shields.io/badge/UI-Lobe%20MyGo%20%2B%20MyGo-4A6CF7?style=flat-square" />
   <img alt="Minecraft" src="https://img.shields.io/badge/Minecraft-1.13+-62B47A?style=flat-square" />
   <img alt="Formats" src="https://img.shields.io/badge/Formats-litematic%20%7C%20schem%20%7C%20schematic%20%7C%20nbt-orange?style=flat-square" />
+  <img alt="License" src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square" />
+  <a href="https://github.com/qzh200/LiteCat/releases"><img alt="Release" src="https://img.shields.io/github/v/release/qzh200/LiteCat?style=flat-square" /></a>
   <a href="https://github.com/qzh200/LiteCat/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/qzh200/LiteCat?style=flat-square&amp;logo=github&amp;label=stars" /></a>
   <a href="https://github.com/qzh200/LiteCat/commits/master"><img alt="Last commit" src="https://img.shields.io/github/last-commit/qzh200/LiteCat?style=flat-square" /></a>
 </p>
@@ -34,6 +36,7 @@ LiteCat 是一款原生桌面端 Minecraft 投影编辑器：**纯 Go 实现**�
 - [资源加载与配置](#资源加载与配置)
 - [项目架构](#项目架构)
 - [已知边界](#已知边界)
+- [许可证](#许可证)
 - [致谢与声明](#致谢与声明)
 
 ## 功能特性
@@ -77,6 +80,12 @@ LiteCat 是一款原生桌面端 Minecraft 投影编辑器：**纯 Go 实现**�
 | ![空状态](docs/images/ui-empty.png) | ![浅色主界面](docs/images/ui-light.png) |
 
 ## 快速开始
+
+### 下载预编译版本
+
+前往 [Releases](https://github.com/qzh200/LiteCat/releases) 下载 Windows 预编译包（当前版本 `LiteCat-v0.0.1-windows-amd64.zip`），解压后直接运行 `litecat.exe`。
+
+### 从源码构建
 
 **环境要求**：Windows 10/11（x64）、Go 1.27.3+；首次查看原版方块模型时需要联网下载对应版本的客户端资源。
 
@@ -171,6 +180,10 @@ flowchart TD
 - 放置工具不扩展区域；区域 / 包围盒上限 6400 万格，渲染最多 30 万方块 / 6 万面并给出简化提示。
 - 模组资源只解析语言、贴图、blockstate 与模型 JSON，不执行模组代码或自定义渲染器；模组 jar 在启动时扫描。
 - 版本资源下载需要网络；只支持包含 `assets/minecraft/blockstates` 与 `models` 的 1.13+ 客户端。
+
+## 许可证
+
+本项目基于 [GNU General Public License v3.0](LICENSE)（GPL-3.0）开源。你可以自由使用、修改和分发本项目，但基于本项目的衍生作品也必须以相同许可证开源。
 
 ## 致谢与声明
 
