@@ -1,16 +1,11 @@
-// Command genfixtures writes the sample cottage in every supported format
-// into samples/.
 package main
 
-import (
-	"fmt"
-	"os"
-	"path/filepath"
-
-	"litecat/internal/formats"
-	"litecat/internal/model"
-	"litecat/internal/sample"
-)
+import "fmt"
+import "os"
+import "path/filepath"
+import "litecat/internal/formats"
+import "litecat/internal/model"
+import "litecat/internal/sample"
 
 func main() {
 	dir := "samples"
@@ -31,10 +26,10 @@ func main() {
 		if err := os.WriteFile(path, res.Data, 0o644); err != nil {
 			panic(err)
 		}
-		fmt.Printf("%-28s %7d bytes  %d blocks", path, len(res.Data), doc.NonAirCount())
+		line := fmt.Sprintf("%-28s %7d bytes  %d blocks", path, len(res.Data), doc.NonAirCount())
 		if len(res.Warnings) > 0 {
-			fmt.Printf("  warnings=%v", res.Warnings)
+			line += fmt.Sprintf("  warnings=%v", res.Warnings)
 		}
-		fmt.Println()
+		fmt.Println(line)
 	}
 }
