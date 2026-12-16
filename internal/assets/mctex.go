@@ -6,5 +6,5 @@ import "embed"
 // internal/assets/mctex/block. The renderer reads them with go:embed so the
 // application never depends on a Minecraft installation at runtime.
 //
-//go:embed mctex/block/*.png
+//go:embed mctex/block/*.png mctex/entity
 var MCTextures embed.FS

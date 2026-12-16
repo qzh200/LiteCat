@@ -26,11 +26,10 @@ func TestTextureForIconUsesModelTextures(t *testing.T) {
 		t.Fatalf("lever icon = %+v, want handle", got)
 	}
 
-	// Chest: front face for the current facing.
+	// Chest: a wood face from the official model, preferring the front side.
 	chest := iconState("chest", "facing", "east", "type", "single", "waterlogged", "false")
-	cm := buildBlockModel(chest)
-	if got := TextureForIcon(chest); got != cm.tex.Parts[0][frontFace(chest)] {
-		t.Fatal("chest icon is not its front face")
+	if got := TextureForIcon(chest); got == nil || got.Name != "chest" || opaquePixels(got) == 0 {
+		t.Fatalf("chest icon = %+v", got)
 	}
 
 	// Repeater: top-face texture named after the block.

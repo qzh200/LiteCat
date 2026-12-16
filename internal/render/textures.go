@@ -652,17 +652,32 @@ func iconTexture(st model.BlockState) *Texture {
 	_, base := splitBlockName(st.Name)
 	if len(m.quads) > 0 {
 		var best *Texture
-		bestMatch, bestArea := false, -1.0
+		bestMatch, bestFace, bestArea := false, false, -1.0
+		var frontDir vec3
+		chestLike := base == "chest" || base == "trapped_chest" || base == "ender_chest"
+		if chestLike {
+			switch st.Props["facing"] {
+			case "east":
+				frontDir = vec3{1, 0, 0}
+			case "west":
+				frontDir = vec3{-1, 0, 0}
+			case "south":
+				frontDir = vec3{0, 0, 1}
+			default:
+				frontDir = vec3{0, 0, -1}
+			}
+		}
 		for i := range m.quads {
 			q := &m.quads[i]
 			tex := m.tex.extra(int(q.Tex))
-			if tex == nil {
+			if tex == nil || opaquePixels(tex) == 0 {
 				continue
 			}
 			match := base != "" && strings.HasPrefix(tex.Name, base)
+			face := !chestLike || quadNormal(q.Pts).dot(frontDir) > 0.1
 			area := quadArea(q.Pts)
-			if best == nil || (match && !bestMatch) || (match == bestMatch && area > bestArea) {
-				best, bestMatch, bestArea = tex, match, area
+			if best == nil || (match && !bestMatch) || (match == bestMatch && face != bestFace && face) || (match == bestMatch && face == bestFace && area > bestArea) {
+				best, bestMatch, bestFace, bestArea = tex, match, face, area
 			}
 		}
 		if best != nil {

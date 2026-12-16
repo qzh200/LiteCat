@@ -333,43 +333,113 @@ func TestLeverWallFacingPositionAndHandle(t *testing.T) {
 	}
 }
 
-func TestChestDoubleSeamLatchAndPalettes(t *testing.T) {
-	left := state("minecraft:chest", "facing", "north", "type", "left")
-	lm := buildBlockModel(left)
-	if len(lm.boxes) != 1 || lm.boxes[0].X0 != 1.0/16 || lm.boxes[0].X1 != 1 {
-		t.Fatalf("left chest box = %+v", lm.boxes)
-	}
-	if lm.tex.Parts[0][0] != nil || lm.tex.Parts[0][1] == nil {
-		t.Fatalf("left chest seam faces = %v %v", lm.tex.Parts[0][0], lm.tex.Parts[0][1])
-	}
-	right := state("minecraft:chest", "facing", "north", "type", "right")
-	rm := buildBlockModel(right)
-	if len(rm.boxes) != 1 || rm.boxes[0].X0 != 0 || rm.boxes[0].X1 != 15.0/16 {
-		t.Fatalf("right chest box = %+v", rm.boxes)
-	}
-	if rm.tex.Parts[0][1] != nil || rm.tex.Parts[0][0] == nil {
-		t.Fatalf("right chest seam faces = %v %v", rm.tex.Parts[0][1], rm.tex.Parts[0][0])
-	}
-	metalLight := RGBA{212, 212, 204, 255}
-	border := RGBA{72, 48, 22, 255}
-	lf := lm.tex.Parts[0][frontFace(left)]
-	if lf.Pix[4*16+0] != metalLight || lf.Pix[4*16+5] == metalLight {
-		t.Fatalf("left latch pixel = %+v wood = %+v", lf.Pix[4*16+0], lf.Pix[4*16+5])
-	}
-	rf := rm.tex.Parts[0][frontFace(right)]
-	if rf.Pix[4*16+15] != metalLight {
-		t.Fatalf("right latch pixel = %+v", rf.Pix[4*16+15])
+func TestChestOfficialModelAndDoubleSeams(t *testing.T) {
+	bounds := func(st model.BlockState) (min, max [3]float64) {
+		min, max = [3]float64{9, 9, 9}, [3]float64{-9, -9, -9}
+		m := buildBlockModel(st)
+		if len(m.quads) == 0 {
+			t.Fatalf("%s has no quads", st.Name)
+		}
+		for _, q := range m.quads {
+			for _, p := range q.Pts {
+				for a := range 3 {
+					min[a] = math.Min(min[a], p[a])
+					max[a] = math.Max(max[a], p[a])
+				}
+			}
+		}
+		return
 	}
 	single := state("minecraft:chest", "facing", "north", "type", "single")
-	sm := buildBlockModel(single)
-	sf := sm.tex.Parts[0][frontFace(single)]
-	if sf.Pix[4*16+7] != metalLight || sf.Pix[4*16+0] != border {
-		t.Fatalf("single latch = %+v border = %+v", sf.Pix[4*16+7], sf.Pix[4*16+0])
+	min, max := bounds(single)
+	if math.Abs(min[0]-1.0/16) > 1e-6 || math.Abs(max[0]-15.0/16) > 1e-6 ||
+		math.Abs(min[2]) > 1e-6 || math.Abs(max[2]-15.0/16) > 1e-4 || math.Abs(max[1]-14.0/16) > 1e-6 {
+		t.Fatalf("single chest bounds = %v..%v", min, max)
 	}
-	ender := state("minecraft:ender_chest", "facing", "north", "type", "single")
-	em := buildBlockModel(ender)
-	ef := em.tex.Parts[0][frontFace(ender)]
-	if ef.Pix[4*16+7] == metalLight || ef.Pix[4*16+7].G < 180 {
-		t.Fatalf("ender latch = %+v", ef.Pix[4*16+7])
+	left := state("minecraft:chest", "facing", "north", "type", "left")
+	min, max = bounds(left)
+	if math.Abs(min[0]-1.0/16) > 1e-6 || math.Abs(max[0]-1) > 1e-6 {
+		t.Fatalf("left chest x bounds = %v..%v", min, max)
+	}
+	right := state("minecraft:chest", "facing", "north", "type", "right")
+	min, max = bounds(right)
+	if math.Abs(min[0]) > 1e-6 || math.Abs(max[0]-15.0/16) > 1e-6 {
+		t.Fatalf("right chest x bounds = %v..%v", min, max)
+	}
+	// Official textures are used and differ per chest kind.
+	normalTex := buildBlockModel(single).tex.Extra
+	trappedTex := buildBlockModel(state("minecraft:trapped_chest", "facing", "north", "type", "single")).tex.Extra
+	enderTex := buildBlockModel(state("minecraft:ender_chest", "facing", "north", "type", "single")).tex.Extra
+	if len(normalTex) == 0 || len(trappedTex) == 0 || len(enderTex) == 0 || normalTex[0] == trappedTex[0] || normalTex[0] == enderTex[0] {
+		t.Fatalf("chest atlases not distinct: %d %d %d", len(normalTex), len(trappedTex), len(enderTex))
+	}
+	// Ender chest official latch is golden.
+	gold := RGBA{R: 222, G: 203, B: 81, A: 255}
+	foundGold := false
+	for _, tex := range enderTex {
+		for _, c := range tex.Pix {
+			if c == gold {
+				foundGold = true
+			}
+		}
+	}
+	if !foundGold {
+		t.Fatal("ender chest is not using the official ender texture")
+	}
+}
+
+func TestSpecialEntityBlocksHaveOfficialTextureGeometry(t *testing.T) {
+	cases := []model.BlockState{
+		state("minecraft:red_bed", "facing", "north", "part", "head"),
+		state("minecraft:white_bed", "facing", "east", "part", "foot"),
+		state("minecraft:red_banner", "rotation", "0"),
+		state("minecraft:white_wall_banner", "facing", "north"),
+		state("minecraft:skeleton_skull", "rotation", "0"),
+		state("minecraft:creeper_wall_head", "facing", "north"),
+		state("minecraft:white_shulker_box", "facing", "up"),
+		state("minecraft:decorated_pot"),
+		state("minecraft:conduit"),
+		state("minecraft:end_portal"),
+		state("minecraft:oak_sign", "rotation", "0"),
+		state("minecraft:spruce_wall_sign", "facing", "north"),
+		state("minecraft:oak_hanging_sign", "rotation", "0", "attached", "false"),
+		state("minecraft:copper_chest", "facing", "north", "type", "single"),
+	}
+	for _, st := range cases {
+		m := buildBlockModel(st)
+		if len(m.quads) == 0 || len(m.tex.Extra) == 0 {
+			t.Fatalf("%s: empty model", st.Name)
+		}
+		for _, q := range m.quads {
+			tex := m.tex.extra(int(q.Tex))
+			if tex == nil || opaquePixels(tex) == 0 {
+				t.Fatalf("%s: quad has empty texture", st.Name)
+			}
+		}
+	}
+	if m := buildBlockModel(state("minecraft:red_banner", "rotation", "0")); len(m.quads) == 0 {
+		t.Fatal("red banner empty")
+	}
+	redBanner := buildBlockModel(state("minecraft:red_banner", "rotation", "0"))
+	blueBanner := buildBlockModel(state("minecraft:blue_banner", "rotation", "0"))
+	if redBanner.tex.Extra[0] == blueBanner.tex.Extra[0] {
+		t.Fatal("banner tint did not differ by dye color")
+	}
+	for _, sign := range []model.BlockState{
+		state("minecraft:oak_sign", "rotation", "0"),
+		state("minecraft:birch_wall_sign", "facing", "north"),
+		state("minecraft:oak_hanging_sign", "rotation", "0", "attached", "true"),
+	} {
+		m := buildBlockModel(sign)
+		if !m.signFront.Valid || !m.signBack.Valid {
+			t.Fatalf("%s: sign text planes missing", sign.Name)
+		}
+	}
+	for _, hidden := range []model.BlockState{
+		state("minecraft:barrier"), state("minecraft:structure_void"), state("minecraft:light", "level", "15"),
+	} {
+		if m := buildBlockModel(hidden); len(m.boxes) != 0 || len(m.quads) != 0 {
+			t.Fatalf("%s should render nothing, got %+v", hidden.Name, m)
+		}
 	}
 }
