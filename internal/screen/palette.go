@@ -3,9 +3,7 @@ package screen
 import (
 	"sort"
 	"strings"
-	"sync"
 
-	"litecat/internal/assets"
 	"litecat/internal/mcnames"
 	"litecat/internal/model"
 	"litecat/internal/modres"
@@ -17,10 +15,6 @@ type paletteBlock struct {
 	State model.BlockState
 }
 
-var embeddedCatalog = sync.OnceValue(func() *modres.Store {
-	return modres.LoadModelFS(assets.MCModels, "mcmodels", "minecraft")
-})
-
 func splitPaletteID(id string) (ns, block string) {
 	if a, b, ok := strings.Cut(id, ":"); ok {
 		return a, b
@@ -29,8 +23,8 @@ func splitPaletteID(id string) (ns, block string) {
 }
 
 // refreshPalette rebuilds the block catalog from the active runtime vanilla
-// version (or the embedded fallback) plus all loaded mods, keyed by block ID
-// only so state variants never duplicate a row.
+// version plus all loaded mods, keyed by block ID only so state variants never
+// duplicate a row. Without a loaded version model there is no catalogue.
 func (s *State) refreshPalette() []paletteBlock {
 	key := uint64String(modres.Generation()) + ":" + uint64String(modres.VanillaGeneration())
 	if s.paletteBlocks != nil && s.paletteKey == key {
@@ -38,7 +32,8 @@ func (s *State) refreshPalette() []paletteBlock {
 	}
 	official := modres.VanillaStore()
 	if official == nil {
-		official = embeddedCatalog()
+		s.paletteBlocks, s.paletteKey = []paletteBlock{}, key
+		return nil
 	}
 	mods := modres.Active()
 	seen := map[string]struct{}{}
@@ -62,6 +57,8 @@ func (s *State) refreshPalette() []paletteBlock {
 	}
 	addStore(official)
 	addStore(mods)
+	// Mod blocks without blockstates are skipped above; keep only entries that
+	// actually resolved from a catalog store.
 	sort.SliceStable(blocks, func(i, j int) bool {
 		mi := strings.HasPrefix(blocks[i].ID, "minecraft:")
 		mj := strings.HasPrefix(blocks[j].ID, "minecraft:")

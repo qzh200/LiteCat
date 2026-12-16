@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"litecat/internal/assets"
 	"litecat/internal/editor"
 	"litecat/internal/formats"
 	"litecat/internal/gamedata"
@@ -87,6 +88,12 @@ func drag(tt *ui.Tester, b int, x1, y1, x2, y2 float32) {
 	tt.ReleaseButton(b, x2, y2)
 	tt.Frame()
 }
+func useScreenTestVanilla(t *testing.T) {
+	t.Helper()
+	modres.SetVanillaStore(modres.LoadModelFS(assets.MCModels, "mcmodels", "minecraft"))
+	t.Cleanup(func() { modres.SetVanillaStore(nil) })
+}
+
 func newStateWithDoc(t *testing.T, doc *model.Document, path string) (*State, *ui.Tester, *fakeHost, *editor.MemoryStore) {
 	store := editor.NewMemoryStore()
 	if path != "" && doc != nil {
@@ -99,6 +106,7 @@ func newStateWithDoc(t *testing.T, doc *model.Document, path string) (*State, *u
 	host := &fakeHost{openPath: path}
 	st := NewState(editor.New(nil, ""), store, host)
 	st.UseVersionManager(gamedata.NewManager(t.TempDir()))
+	useScreenTestVanilla(t)
 	when(path != "", func() { must(t, st.OpenPath(path)) })
 	tt := ui.NewTester(View(st), testW, testH)
 	settle(tt, 300*time.Millisecond)
@@ -141,6 +149,7 @@ func TestEmptyStateAndHeaderOpenFlow(t *testing.T) {
 	host := &fakeHost{openPath: "cube.litematic"}
 	st := NewState(editor.New(nil, ""), store, host)
 	st.UseVersionManager(gamedata.NewManager(t.TempDir()))
+	useScreenTestVanilla(t)
 	tt := ui.NewTester(View(st), testW, testH)
 	settle(tt, 300*time.Millisecond)
 	has(t, tt, "打开一个 Minecraft 投影文件", "尚未打开文件", ".litematic", ".schem", ".schematic", ".nbt")

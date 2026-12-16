@@ -89,7 +89,7 @@ type State struct {
 	versionInstalled                                                                    []string
 	versionManifest                                                                     []gamedata.VersionInfo
 	versionPick, versionSource, versionStatus                                           string
-	versionBusy, versionFetching                                                        bool
+	versionBusy, versionFetching, versionMenuOpen                                       bool
 	versionEvents                                                                       chan versionEvent
 	paletteBlocks                                                                       []paletteBlock
 	paletteKey                                                                          string

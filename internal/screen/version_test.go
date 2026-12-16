@@ -10,6 +10,7 @@ import (
 	"litecat/internal/editor"
 	"litecat/internal/gamedata"
 	"litecat/internal/model"
+	"litecat/internal/modres"
 )
 
 func writeScreenVersion(t *testing.T, root, version, block, zhName string, png []byte) {
@@ -39,12 +40,14 @@ func TestPaletteUsesRuntimeVersionAndModsGroupedByID(t *testing.T) {
 	loadScreenTestMod(t)
 	root := t.TempDir()
 	writeScreenVersion(t, root, "1.20.1-test", "version_only", "版本专属方块", modScreenPNG(t))
+	writeScreenVersion(t, root, "1.20.2-test", "second_block", "另一版本方块", modScreenPNG(t))
 	manager := gamedata.NewManager(root)
 	if err := manager.SetCurrent("1.20.1-test"); err != nil {
 		t.Fatal(err)
 	}
 	st := NewState(editor.New(nil, ""), editor.NewMemoryStore(), &fakeHost{})
 	st.UseVersionManager(manager)
+	t.Cleanup(func() { modres.SetVanillaStore(nil) })
 	if st.Version != "1.20.1-test" {
 		t.Fatalf("Version = %q, want persisted version", st.Version)
 	}
@@ -63,47 +66,67 @@ func TestPaletteUsesRuntimeVersionAndModsGroupedByID(t *testing.T) {
 	if len(blocks) != 3 {
 		t.Fatalf("palette = %d blocks, want version(2)+mod(1): %v", len(blocks), blocks)
 	}
-	vb, ok := byID["minecraft:version_only"]
-	if !ok || vb.Label != "版本专属方块" || vb.State.Props["facing"] != "north" {
-		t.Fatalf("version block = %+v, ok=%v", vb, ok)
+	vb, hasVersion := byID["minecraft:version_only"]
+	if !hasVersion || vb.Label != "版本专属方块" || vb.State.Props["facing"] != "north" {
+		t.Fatalf("version block = %+v, found=%v", vb, hasVersion)
 	}
-	if stone, ok := byID["minecraft:stone"]; !ok || stone.Label != "版本石头" {
-		t.Fatalf("version lang override stone = %+v, ok=%v", stone, ok)
+	if stone, hasStone := byID["minecraft:stone"]; !hasStone || stone.Label != "版本石头" {
+		t.Fatalf("version lang override stone = %+v, found=%v", stone, hasStone)
 	}
-	if _, ok := byID["demo:modwidget"]; !ok {
+	if _, hasMod := byID["demo:modwidget"]; !hasMod {
 		t.Fatalf("mod block missing from palette: %v", blocks)
 	}
-	if _, ok := byID["minecraft:air"]; ok {
+	if _, hasAir := byID["minecraft:air"]; hasAir {
 		t.Fatal("air should not be listed in palette")
 	}
 	tt := ui.NewTester(View(st), testW, testH)
 	settle(tt, 200*time.Millisecond)
-	has(t, tt, "当前：1.20.1-test", "1.20.1-test（已安装）", "3 种")
+	has(t, tt, "当前：1.20.1-test", "1.20.1-test", "3 种")
+	ok(t, !tt.HasText("内置资源"), "embedded fallback option must not be offered")
+	clickRoleButton(t, tt, "1.20.1-test")
+	ok(t, st.versionMenuOpen, "version picker did not open")
+	has(t, tt, "1.20.2-test", "已安装")
+	clickRoleButton(t, tt, "1.20.2-test")
+	ok(t, !st.versionMenuOpen && st.Version == "1.20.2-test", "version switch failed: open=%v version=%q", st.versionMenuOpen, st.Version)
+	ok(t, manager.Current() == "1.20.2-test", "current = %q", manager.Current())
+	switched := map[string]bool{}
+	for _, b := range st.refreshPalette() {
+		switched[b.ID] = true
+	}
+	ok(t, switched["minecraft:second_block"] && !switched["minecraft:version_only"], "palette did not switch store: %v", switched)
+	st.versionPick = "1.20.1-test"
+	st.applyVersionPick()
+	ok(t, st.Version == "1.20.1-test", "switch back failed: %q", st.Version)
+	tt.Frame()
+	has(t, tt, "当前：1.20.1-test", "3 种")
 	func() { st.Query = "版本专属"; tt.Frame() }()
 	has(t, tt, "版本专属方块")
 	click(t, tt, "minecraft:version_only")
 	if st.App.ActiveBlock.Name != "minecraft:version_only" || st.App.ActiveBlock.Props["facing"] != "north" || st.LastAction != "画笔已设为 版本专属方块" {
 		t.Fatalf("active after palette click = %+v action=%q", st.App.ActiveBlock, st.LastAction)
 	}
-	if err := st.selectVersion(""); err != nil {
-		t.Fatal(err)
+}
+
+func TestPaletteHiddenWithoutModelAndInstallsVersion(t *testing.T) {
+	loadScreenTestMod(t)
+	root := t.TempDir()
+	manager := gamedata.NewManager(root)
+	st := NewState(editor.New(nil, ""), editor.NewMemoryStore(), &fakeHost{})
+	st.UseVersionManager(manager)
+	t.Cleanup(func() { modres.SetVanillaStore(nil) })
+	if blocks := st.refreshPalette(); len(blocks) != 0 {
+		t.Fatalf("palette without version model = %v, want empty", blocks)
 	}
-	if st.Version != "" || manager.Current() != "" {
-		t.Fatalf("after switching embedded: version=%q current=%q", st.Version, manager.Current())
-	}
-	after := st.refreshPalette()
-	for _, b := range after {
-		if b.ID == "minecraft:version_only" {
-			t.Fatal("version-only block still listed after switching to embedded")
-		}
-		if b.ID == "minecraft:stone" && b.Label != "石头" {
-			t.Fatalf("embedded stone label = %q, want hardcoded 石头", b.Label)
-		}
-	}
-	// Manifest and install completion events drive the same palette/version switch.
+	tt := ui.NewTester(View(st), testW, testH)
+	settle(tt, 200*time.Millisecond)
+	has(t, tt, "当前：未加载方块模型", "尚未加载方块模型信息", "请选择并下载 Minecraft 版本")
+	ok(t, !tt.HasText("1002 种") && !tt.HasText("demo:modwidget") && !tt.HasText("内置资源"), "palette showed data without model info")
 	st.handleVersionEvent(versionEvent{kind: "manifest", versions: []gamedata.VersionInfo{{ID: "1.21.4", Type: "release"}, {ID: "24w01a", Type: "snapshot"}}})
 	if st.versionPick != "1.21.4" || len(st.versionManifest) != 2 {
 		t.Fatalf("manifest event: pick=%q manifest=%v", st.versionPick, st.versionManifest)
+	}
+	if len(st.refreshPalette()) != 0 {
+		t.Fatal("uninstalled pick must not populate palette")
 	}
 	writeScreenVersion(t, root, "1.21.4", "newer_block", "新版本方块", modScreenPNG(t))
 	st.handleVersionEvent(versionEvent{kind: "install", version: "1.21.4", source: gamedata.SourceMirror})
@@ -119,6 +142,19 @@ func TestPaletteUsesRuntimeVersionAndModsGroupedByID(t *testing.T) {
 	if !found {
 		t.Fatal("newly installed version block missing from palette")
 	}
+	tt.Frame()
+	has(t, tt, "当前：1.21.4", "3 种", "新版本方块")
+	clickRoleButton(t, tt, "1.21.4")
+	ok(t, st.versionMenuOpen, "version picker did not open after install")
+	has(t, tt, "当前")
+}
+
+func clickRoleButton(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	info, found := tt.AccessByRole(ui.RoleButton, label)
+	ok(t, found, "button %q missing", label)
+	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	tt.Frame()
 }
 
 func TestPlaceThenEditBlockDetailsOnRight(t *testing.T) {

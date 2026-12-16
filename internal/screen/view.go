@@ -211,16 +211,24 @@ func (s *State) layerCard(c *ui.Context, tk *theme.Tokens) {
 }
 func (s *State) paletteCard(c *ui.Context, tk *theme.Tokens) {
 	blocks := s.refreshPalette()
-	col := ui.Column(c).Grow(1).Basis(0).MinHeight(150).Padding(14).Gap(9).Radius(13).Background(cardBg(tk)).Border(1, cardBorder(tk))
+	hasModels := modres.VanillaStore() != nil
+	col := ui.Column(c).Grow(1).Basis(0).MinHeight(150).Padding(14).Gap(8).Radius(13).Background(cardBg(tk)).Border(1, cardBorder(tk))
 	col.Children(func() {
 		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, lucide.Palette()).FontSize(15).TextColor(tk.TextSecondary).Shrink(0)
 			ui.Text(c, "方块列表").FontSize(13).FontWeight(600).TextColor(tk.Text).SingleLine()
 			ui.Spacer(c).Grow(1)
-			pill(c, fmt.Sprintf("%d 种", len(blocks)), subtleFill(tk), tk.TextTertiary)
+			when(hasModels, func() { pill(c, fmt.Sprintf("%d 种", len(blocks)), subtleFill(tk), tk.TextTertiary) })
 		})
 		s.versionControls(c, tk)
-		dividerLine(c, tk)
+		if !hasModels {
+			ui.Column(c).Grow(1).Basis(0).AlignItems(ui.Center).Justify(ui.Center).Gap(4).Padding(10, 8).Children(func() {
+				ui.Icon(c, lucide.PackageOpen()).FontSize(20).TextColor(tk.TextTertiary)
+				ui.Text(c, "尚未加载方块模型信息").FontSize(12).FontWeight(550).TextColor(tk.TextSecondary).SingleLine()
+				ui.Text(c, "请选择并下载 Minecraft 版本").FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+			})
+			return
+		}
 		ui.Column(c).AlignItems(ui.Stretch).Children(func() {
 			field.SearchBar(c, &s.Query, field.SearchBarProps{Placeholder: "搜索方块 ID / 名称…", Size: theme.Small})
 		})

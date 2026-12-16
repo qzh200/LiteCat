@@ -5,8 +5,11 @@ import "os"
 import "path/filepath"
 import "time"
 import "github.com/egoist/mygo/ui"
+import "litecat/internal/assets"
 import "litecat/internal/editor"
+import "litecat/internal/gamedata"
 import "litecat/internal/model"
+import "litecat/internal/modres"
 import "litecat/internal/sample"
 import "litecat/internal/screen"
 
@@ -39,6 +42,24 @@ func main() {
 	const w, h = 1320, 860
 	app := editor.New(sample.BuildHouse(), "samples/cottage.litematic")
 	st := screen.NewState(app, editor.NewMemoryStore(), demoHost{})
+	versions, err := os.MkdirTemp("", "litecat-shots-")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(versions)
+	blocksDir := filepath.Join(versions, "1.20.1", "assets", "minecraft", "blockstates")
+	if err := os.MkdirAll(blocksDir, 0o755); err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile(filepath.Join(blocksDir, "stone.json"), []byte(`{"variants":{"":{"model":"minecraft:block/stone"}}}`), 0o644); err != nil {
+		panic(err)
+	}
+	manager := gamedata.NewManager(versions)
+	if err := manager.SetCurrent("1.20.1"); err != nil {
+		panic(err)
+	}
+	st.UseVersionManager(manager)
+	modres.SetVanillaStore(modres.LoadModelFS(assets.MCModels, "mcmodels", "minecraft"))
 	tt := ui.NewTester(screen.View(st), w, h)
 	save(tt, dir, "ui-light.png")
 	app.Tool = editor.ToolPaint
