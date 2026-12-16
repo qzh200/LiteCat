@@ -10,7 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func testClientJar(t *testing.T, withBlocks bool) []byte {
@@ -195,6 +198,156 @@ func TestInstallOfficialUsesVersionJSONClientURL(t *testing.T) {
 	}
 	if !m.IsInstalled("test-1") {
 		t.Fatal("official install not installed")
+	}
+}
+
+func TestDownloadClientParallelRangesReassemblesFile(t *testing.T) {
+	data := make([]byte, 3*parallelDownloadChunk+12345)
+	for i := range data {
+		data[i] = byte(i*31 + i>>8)
+	}
+	var redirects atomic.Int32
+	var rangeRequests atomic.Int32
+	var mutex sync.Mutex
+	paths := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mutex.Lock()
+		paths[r.URL.Path]++
+		mutex.Unlock()
+		switch r.URL.Path {
+		case "/redirect/client.jar":
+			redirects.Add(1)
+			http.Redirect(w, r, "/cdn/client.jar", http.StatusFound)
+		case "/cdn/client.jar":
+			if r.Header.Get("Range") != "" {
+				rangeRequests.Add(1)
+			}
+			http.ServeContent(w, r, "client.jar", time.Time{}, bytes.NewReader(data))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	m := NewManager(t.TempDir())
+	m.HTTP = srv.Client()
+	dest := filepath.Join(t.TempDir(), "client.jar")
+	var maxDone, totalSeen atomic.Int64
+	err := m.downloadClient(context.Background(), srv.URL+"/redirect/client.jar", dest, "镜像", func(p Progress) {
+		if p.Total > 0 {
+			totalSeen.Store(p.Total)
+		}
+		for {
+			old := maxDone.Load()
+			if p.Done <= old || maxDone.CompareAndSwap(old, p.Done) {
+				break
+			}
+		}
+	})
+	if err != nil {
+		t.Fatalf("downloadClient: %v", err)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, data) {
+		t.Fatalf("downloaded bytes differ: got %d want %d", len(got), len(data))
+	}
+	if redirects.Load() != 1 {
+		t.Fatalf("redirect resolved %d times, want 1", redirects.Load())
+	}
+	if gotRanges := rangeRequests.Load(); gotRanges < 2 {
+		t.Fatalf("range requests = %d, want parallel chunks", gotRanges)
+	}
+	if totalSeen.Load() != int64(len(data)) || maxDone.Load() != int64(len(data)) {
+		t.Fatalf("progress total=%d done=%d want %d", totalSeen.Load(), maxDone.Load(), len(data))
+	}
+	mutex.Lock()
+	cdnHits := paths["/cdn/client.jar"]
+	redirectHits := paths["/redirect/client.jar"]
+	mutex.Unlock()
+	if cdnHits != int(rangeRequests.Load()) || redirectHits != 1 {
+		t.Fatalf("path hits cdn=%d ranges=%d redirect=%d", cdnHits, rangeRequests.Load(), redirectHits)
+	}
+}
+
+func TestDownloadClientFallsBackWithoutRangeSupport(t *testing.T) {
+	data := bytes.Repeat([]byte("lakeside-"), 40<<10)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(data)
+	}))
+	defer srv.Close()
+	m := NewManager(t.TempDir())
+	m.HTTP = srv.Client()
+	dest := filepath.Join(t.TempDir(), "client.jar")
+	if err := m.downloadClient(context.Background(), srv.URL+"/client.jar", dest, "官方源", nil); err != nil {
+		t.Fatalf("downloadClient: %v", err)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, data) {
+		t.Fatalf("fallback bytes differ: got %d want %d", len(got), len(data))
+	}
+}
+
+func TestAdaptiveLimiterRaisesBacksOffAndRecovers(t *testing.T) {
+	l := newAdaptiveLimiter(4, 8)
+	l.observe(1000, true) // baseline -> probe 5
+	if got := l.currentLimit(); got != 5 {
+		t.Fatalf("after baseline limit = %d, want 5", got)
+	}
+	l.observe(1100, true) // +10% accepted -> probe 6
+	if got := l.currentLimit(); got != 6 {
+		t.Fatalf("after improvement limit = %d, want 6", got)
+	}
+	l.observe(1050, true) // below +5% -> revert to 5 and cool down
+	if got := l.currentLimit(); got != 5 {
+		t.Fatalf("after plateau limit = %d, want 5", got)
+	}
+	l.observe(9000, true) // ignored during cooldown
+	if got := l.currentLimit(); got != 5 {
+		t.Fatalf("during cooldown limit = %d, want 5", got)
+	}
+	for range adaptiveProbeCooldown - 1 {
+		l.observe(9000, true)
+	}
+	l.observe(2000, true) // cooldown over: new baseline -> probe 6
+	if got := l.currentLimit(); got != 6 {
+		t.Fatalf("after cooldown limit = %d, want 6", got)
+	}
+	l.noteRetry(true)
+	if got := l.currentLimit(); got != 3 {
+		t.Fatalf("after rate limit limit = %d, want 3", got)
+	}
+	fresh := newAdaptiveLimiter(4, 8)
+	fresh.noteRetry(false)
+	if got := fresh.currentLimit(); got != 3 {
+		t.Fatalf("after network error limit = %d, want 3", got)
+	}
+	fresh.noteRetry(false)
+	if got := fresh.currentLimit(); got != 3 {
+		t.Fatalf("backoff guard failed: limit = %d, want 3", got)
+	}
+	drop := newAdaptiveLimiter(4, 8)
+	drop.observe(1000, true)
+	drop.observe(1100, true) // limit 6, prevLimit 5
+	drop.observe(100, true)  // severe drop -> halve from 6 to 3
+	if got := drop.currentLimit(); got != 3 {
+		t.Fatalf("after severe drop limit = %d, want 3", got)
+	}
+}
+
+func TestParseContentRange(t *testing.T) {
+	start, end, total, ok := parseContentRange("bytes 10-19/100")
+	if !ok || start != 10 || end != 19 || total != 100 {
+		t.Fatalf("parse = %d %d %d %v", start, end, total, ok)
+	}
+	for _, bad := range []string{"", "items 0-1/2", "bytes 0-1/*", "bytes 5-2/10", "bytes 0-10/10"} {
+		if _, _, _, ok := parseContentRange(bad); ok {
+			t.Fatalf("accepted invalid range %q", bad)
+		}
 	}
 }
 
