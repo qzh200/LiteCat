@@ -291,3 +291,85 @@ func TestImageStrideCopy(t *testing.T) {
 		t.Fatalf("stride = %d", img.Stride)
 	}
 }
+
+func TestLeverWallFacingPositionAndHandle(t *testing.T) {
+	bounds := func(st model.BlockState) (baseMinZ, baseMaxZ, handleMinY, handleMaxY float64) {
+		m := buildBlockModel(st)
+		baseMinZ, baseMaxZ = 10, -10
+		handleMinY, handleMaxY = 10, -10
+		for _, q := range m.quads {
+			tex := m.tex.extra(int(q.Tex))
+			if tex == nil {
+				continue
+			}
+			for _, p := range q.Pts {
+				switch tex.Name {
+				case "cobblestone":
+					baseMinZ, baseMaxZ = math.Min(baseMinZ, p[2]), math.Max(baseMaxZ, p[2])
+				case "lever":
+					handleMinY, handleMaxY = math.Min(handleMinY, p[1]), math.Max(handleMaxY, p[1])
+				}
+			}
+		}
+		return
+	}
+	north := state("minecraft:lever", "face", "wall", "facing", "north", "powered", "false")
+	bminZ, bmaxZ, hminY, hmaxY := bounds(north)
+	if bminZ < 0.8 || bmaxZ > 1.01 {
+		t.Fatalf("wall north lever base z = [%v, %v], want south wall [0.8125, 1]", bminZ, bmaxZ)
+	}
+	if hminY < 0.4 || hmaxY < 0.9 {
+		t.Fatalf("unpowered wall lever handle y = [%v, %v], want up", hminY, hmaxY)
+	}
+	northOn := state("minecraft:lever", "face", "wall", "facing", "north", "powered", "true")
+	_, _, hminY, hmaxY = bounds(northOn)
+	if hminY > 0.1 || hmaxY > 0.6 {
+		t.Fatalf("powered wall lever handle y = [%v, %v], want down", hminY, hmaxY)
+	}
+	south := state("minecraft:lever", "face", "wall", "facing", "south", "powered", "false")
+	bminZ, bmaxZ, _, _ = bounds(south)
+	if bminZ < -0.01 || bmaxZ > 0.2 {
+		t.Fatalf("wall south lever base z = [%v, %v], want north wall [0, 0.1875]", bminZ, bmaxZ)
+	}
+}
+
+func TestChestDoubleSeamLatchAndPalettes(t *testing.T) {
+	left := state("minecraft:chest", "facing", "north", "type", "left")
+	lm := buildBlockModel(left)
+	if len(lm.boxes) != 1 || lm.boxes[0].X0 != 1.0/16 || lm.boxes[0].X1 != 1 {
+		t.Fatalf("left chest box = %+v", lm.boxes)
+	}
+	if lm.tex.Parts[0][0] != nil || lm.tex.Parts[0][1] == nil {
+		t.Fatalf("left chest seam faces = %v %v", lm.tex.Parts[0][0], lm.tex.Parts[0][1])
+	}
+	right := state("minecraft:chest", "facing", "north", "type", "right")
+	rm := buildBlockModel(right)
+	if len(rm.boxes) != 1 || rm.boxes[0].X0 != 0 || rm.boxes[0].X1 != 15.0/16 {
+		t.Fatalf("right chest box = %+v", rm.boxes)
+	}
+	if rm.tex.Parts[0][1] != nil || rm.tex.Parts[0][0] == nil {
+		t.Fatalf("right chest seam faces = %v %v", rm.tex.Parts[0][1], rm.tex.Parts[0][0])
+	}
+	metalLight := RGBA{212, 212, 204, 255}
+	border := RGBA{72, 48, 22, 255}
+	lf := lm.tex.Parts[0][frontFace(left)]
+	if lf.Pix[4*16+0] != metalLight || lf.Pix[4*16+5] == metalLight {
+		t.Fatalf("left latch pixel = %+v wood = %+v", lf.Pix[4*16+0], lf.Pix[4*16+5])
+	}
+	rf := rm.tex.Parts[0][frontFace(right)]
+	if rf.Pix[4*16+15] != metalLight {
+		t.Fatalf("right latch pixel = %+v", rf.Pix[4*16+15])
+	}
+	single := state("minecraft:chest", "facing", "north", "type", "single")
+	sm := buildBlockModel(single)
+	sf := sm.tex.Parts[0][frontFace(single)]
+	if sf.Pix[4*16+7] != metalLight || sf.Pix[4*16+0] != border {
+		t.Fatalf("single latch = %+v border = %+v", sf.Pix[4*16+7], sf.Pix[4*16+0])
+	}
+	ender := state("minecraft:ender_chest", "facing", "north", "type", "single")
+	em := buildBlockModel(ender)
+	ef := em.tex.Parts[0][frontFace(ender)]
+	if ef.Pix[4*16+7] == metalLight || ef.Pix[4*16+7].G < 180 {
+		t.Fatalf("ender latch = %+v", ef.Pix[4*16+7])
+	}
+}

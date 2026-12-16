@@ -517,6 +517,9 @@ func rotateXVec(v [3]float64, deg float64) [3]float64 {
 	c, s := math.Cos(a), math.Sin(a)
 	return [3]float64{v[0], v[1]*c - v[2]*s, v[1]*s + v[2]*c}
 }
+func rotateXBlock(v [3]float64, deg float64) [3]float64 {
+	return rotateXVec(v, -deg)
+}
 func rotateYMC(v [3]float64, deg float64) [3]float64 {
 	a := deg * math.Pi / 180
 	c, s := math.Cos(a), math.Sin(a)
@@ -538,7 +541,7 @@ func rotateFaceRefs(faces [6]string, xDeg, yDeg int) [6]string {
 		}
 		d := faceDirs[i]
 		if xDeg != 0 {
-			d = rotateXVec(d, float64(xDeg))
+			d = rotateXBlock(d, float64(xDeg))
 		}
 		if yDeg != 0 {
 			d = rotateYMC(d, float64(yDeg))
@@ -553,7 +556,7 @@ func rotateBlockPoint(p [3]float64, xDeg, yDeg int) [3]float64 {
 	}
 	v := [3]float64{p[0] - 0.5, p[1] - 0.5, p[2] - 0.5}
 	if xDeg != 0 {
-		v = rotateXVec(v, float64(xDeg))
+		v = rotateXBlock(v, float64(xDeg))
 	}
 	if yDeg != 0 {
 		v = rotateYMC(v, float64(yDeg))
@@ -839,7 +842,7 @@ func rotateFaceTints(tints [6]int, xDeg, yDeg int) [6]int {
 		}
 		d := faceDirs[i]
 		if xDeg != 0 {
-			d = rotateXVec(d, float64(xDeg))
+			d = rotateXBlock(d, float64(xDeg))
 		}
 		if yDeg != 0 {
 			d = rotateYMC(d, float64(yDeg))
