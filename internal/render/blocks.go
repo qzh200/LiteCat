@@ -20,9 +20,16 @@ type blockModel struct {
 	signBack   SignPlane
 }
 
-var vanillaStore = sync.OnceValue(func() *modres.Store {
+var embeddedVanillaStore = sync.OnceValue(func() *modres.Store {
 	return modres.LoadModelFS(assets.MCModels, "mcmodels", "minecraft")
 })
+
+func vanillaStore() *modres.Store {
+	if st := modres.VanillaStore(); st != nil {
+		return st
+	}
+	return embeddedVanillaStore()
+}
 
 func buildBlockModel(st model.BlockState) blockModel {
 	ns, base := splitBlockName(st.Name)
@@ -32,6 +39,11 @@ func buildBlockModel(st model.BlockState) blockModel {
 	if ns == "minecraft" {
 		if m, ok := jsonModel(vanillaStore(), ns, st, base); ok {
 			return m
+		}
+		if modres.VanillaStore() != nil {
+			if m, ok := jsonModel(embeddedVanillaStore(), ns, st, base); ok {
+				return m
+			}
 		}
 	} else if m, ok := jsonModel(modres.Active(), ns, st, base); ok {
 		return m

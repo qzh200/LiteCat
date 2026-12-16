@@ -45,6 +45,13 @@ func BlockNameByID(name string) string {
 	if a, b, ok := strings.Cut(name, ":"); ok {
 		ns, path = a, b
 	}
+	if ns == "" || ns == "minecraft" {
+		if st := modres.VanillaStore(); st != nil {
+			if cn, ok := st.BlockNameLocale("minecraft", path, "zh_cn", "zh_tw"); ok {
+				return cn
+			}
+		}
+	}
 	if ns != "" && ns != "minecraft" {
 		if cn, ok := modres.Active().BlockName(ns, path); ok {
 			return cn

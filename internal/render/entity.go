@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"litecat/internal/assets"
 	"litecat/internal/model"
+	"litecat/internal/modres"
 	"math"
 	"strconv"
 	"strings"
@@ -21,16 +22,25 @@ type rawImage struct {
 var rawImageCache sync.Map
 
 func entityImage(path string) *rawImage {
-	if v, ok := rawImageCache.Load(path); ok {
+	key := assetPrefix() + path
+	if v, ok := rawImageCache.Load(key); ok {
 		return v.(*rawImage)
 	}
-	data, err := assets.MCTextures.ReadFile("mctex/" + path)
-	if err != nil {
-		return nil
+	var img image.Image
+	if st := modres.VanillaStore(); st != nil {
+		ref := "minecraft:" + strings.TrimSuffix(strings.TrimPrefix(path, "/"), ".png")
+		img = st.Texture(ref)
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil
+	if img == nil {
+		data, err := assets.MCTextures.ReadFile("mctex/" + path)
+		if err != nil {
+			return nil
+		}
+		decoded, _, err := image.Decode(bytes.NewReader(data))
+		if err != nil {
+			return nil
+		}
+		img = decoded
 	}
 	b := img.Bounds()
 	raw := &rawImage{w: b.Dx(), h: b.Dy(), pix: make([]RGBA, b.Dx()*b.Dy())}
@@ -40,7 +50,7 @@ func entityImage(path string) *rawImage {
 			raw.pix[y*raw.w+x] = RGBA{R: c.R, G: c.G, B: c.B, A: c.A}
 		}
 	}
-	rawImageCache.Store(path, raw)
+	rawImageCache.Store(key, raw)
 	return raw
 }
 
@@ -49,7 +59,7 @@ func sampleEntityRect(path string, u0, v0, u1, v1 float64, name string, tint *RG
 	if tint != nil {
 		tintKey = fmt.Sprintf("|t:%d:%d:%d", tint.R, tint.G, tint.B)
 	}
-	key := "ent|" + path + "|" + strconv.FormatFloat(u0, 'g', -1, 64) + "," + strconv.FormatFloat(v0, 'g', -1, 64) + "," +
+	key := "ent|" + assetPrefix() + path + "|" + strconv.FormatFloat(u0, 'g', -1, 64) + "," + strconv.FormatFloat(v0, 'g', -1, 64) + "," +
 		strconv.FormatFloat(u1, 'g', -1, 64) + "," + strconv.FormatFloat(v1, 'g', -1, 64) + "|" + name + tintKey
 	return cachedTexture(key, func() *Texture {
 		img := entityImage(path)

@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 type Report struct {
@@ -52,9 +53,11 @@ type resolvedBlock struct {
 }
 
 var (
-	globalMu   sync.RWMutex
-	active     = newStore(0)
-	generation uint64
+	globalMu          sync.RWMutex
+	active            = newStore(0)
+	generation        uint64
+	vanillaActive     atomic.Pointer[Store]
+	vanillaGeneration atomic.Uint64
 )
 
 func newStore(gen uint64) *Store {
@@ -127,6 +130,178 @@ func Reset() {
 	generation++
 	active = newStore(generation)
 	globalMu.Unlock()
+}
+func SetVanillaStore(s *Store) {
+	vanillaGeneration.Add(1)
+	vanillaActive.Store(s)
+}
+func VanillaStore() *Store { return vanillaActive.Load() }
+func VanillaGeneration() uint64 {
+	return vanillaGeneration.Load()
+}
+func LoadOfficialDir(dir string) (*Store, error) {
+	if dir == "" {
+		return nil, errors.New("版本目录为空")
+	}
+	base := filepath.Join(dir, "assets", "minecraft")
+	if st, err := os.Stat(filepath.Join(base, "blockstates")); err != nil || !st.IsDir() {
+		return nil, fmt.Errorf("版本资源缺失: %s", filepath.Join(base, "blockstates"))
+	}
+	s := newStore(0)
+	s.vanilla = true
+	s.report.Dir = dir
+	seenNS := map[string]bool{}
+	addNS := func(ns string) {
+		if ns != "" {
+			seenNS[ns] = true
+		}
+	}
+	_ = filepath.WalkDir(base, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(base, path)
+		if err != nil {
+			return nil
+		}
+		parts := strings.Split(filepath.ToSlash(rel), "/")
+		if len(parts) < 2 {
+			return nil
+		}
+		kind, rest := parts[0], strings.Join(parts[1:], "/")
+		if kind != "blockstates" && kind != "models" && kind != "textures" && kind != "lang" {
+			return nil
+		}
+		read := func() ([]byte, error) { return os.ReadFile(path) }
+		s.addEntry("minecraft", kind, rest, filepath.ToSlash(rel), read, textureEntry{path: path}, addNS)
+		return nil
+	})
+	if len(s.states) == 0 {
+		return nil, fmt.Errorf("版本 %s 缺少方块数据", filepath.Base(dir))
+	}
+	s.finishReport(seenNS)
+	return s, nil
+}
+func (s *Store) BlockIDs() []string {
+	if s == nil {
+		return nil
+	}
+	ids := make([]string, 0, len(s.states))
+	for id := range s.states {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+func propsFromCond(cond string) map[string]string {
+	var out map[string]string
+	for _, part := range strings.Split(cond, ",") {
+		k, vraw, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if !ok {
+			continue
+		}
+		if i := strings.IndexByte(vraw, '|'); i >= 0 {
+			vraw = vraw[:i]
+		}
+		k, v := strings.TrimSpace(k), strings.TrimSpace(vraw)
+		if k == "" || v == "" {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[k] = v
+	}
+	return out
+}
+func propsFromWhen(raw json.RawMessage) map[string]string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var cond string
+	if err := json.Unmarshal(raw, &cond); err == nil {
+		return propsFromCond(cond)
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil
+	}
+	var out map[string]string
+	merge := func(src map[string]string) {
+		for k, v := range src {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[k] = v
+		}
+	}
+	for _, group := range []string{"OR", "AND"} {
+		if g, ok := obj[group]; ok {
+			var list []json.RawMessage
+			if json.Unmarshal(g, &list) == nil && len(list) > 0 {
+				merge(propsFromWhen(list[0]))
+			}
+			return out
+		}
+	}
+	for k, rv := range obj {
+		var want string
+		if json.Unmarshal(rv, &want) == nil {
+			if i := strings.IndexByte(want, '|'); i >= 0 {
+				want = want[:i]
+			}
+			if want = strings.TrimSpace(want); want != "" {
+				merge(map[string]string{k: want})
+			}
+			continue
+		}
+		var list []string
+		if json.Unmarshal(rv, &list) == nil && len(list) > 0 && strings.TrimSpace(list[0]) != "" {
+			merge(map[string]string{k: list[0]})
+		}
+	}
+	return out
+}
+func (s *Store) DefaultProps(ns, block string) map[string]string {
+	if s == nil {
+		return nil
+	}
+	data, ok := s.states[ns+":"+block]
+	if !ok {
+		return nil
+	}
+	var bs struct {
+		Variants  map[string]json.RawMessage `json:"variants"`
+		Multipart []struct {
+			When json.RawMessage `json:"when"`
+		} `json:"multipart"`
+	}
+	if json.Unmarshal(data, &bs) != nil {
+		return nil
+	}
+	if len(bs.Variants) > 0 {
+		keys := make([]string, 0, len(bs.Variants))
+		for k := range bs.Variants {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		bestKey, bestScore := "", 1<<30
+		for _, k := range keys {
+			if score := defaultVariantScore(parseVariantKey(k)); score < bestScore {
+				bestKey, bestScore = k, score
+			}
+		}
+		if props := parseVariantKey(bestKey); len(props) > 0 {
+			return props
+		}
+		return nil
+	}
+	for _, part := range bs.Multipart {
+		if props := propsFromWhen(part.When); len(props) > 0 {
+			return props
+		}
+	}
+	return nil
 }
 func LoadDir(dir string) (Report, error) {
 	if dir == "" {
@@ -362,6 +537,27 @@ func (s *Store) BlockName(ns, block string) (string, bool) {
 	if s == nil || ns == "" || block == "" {
 		return "", false
 	}
+	locales := []string{"zh_cn", "zh_tw", "en_us"}
+	if strings.ContainsRune(block, ':') {
+		ns, block = splitRef(block)
+	}
+	byLoc := s.langs[ns]
+	for loc := range byLoc {
+		if loc != "zh_cn" && loc != "zh_tw" && loc != "en_us" {
+			locales = append(locales, loc)
+		}
+	}
+	sort.Strings(locales[3:])
+	return s.BlockNameLocale(ns, block, locales...)
+}
+
+// BlockNameLocale resolves a block name only from the requested locales, in
+// order. Runtime version stores may ship English-only language files, so
+// callers that need Chinese can avoid overriding their own localized fallback.
+func (s *Store) BlockNameLocale(ns, block string, locales ...string) (string, bool) {
+	if s == nil || ns == "" || block == "" || len(locales) == 0 {
+		return "", false
+	}
 	if strings.ContainsRune(block, ':') {
 		ns, block = splitRef(block)
 	}
@@ -370,14 +566,8 @@ func (s *Store) BlockName(ns, block string) (string, bool) {
 		return "", false
 	}
 	keys := []string{"block." + ns + "." + block, "block." + block, "item." + ns + "." + block}
-	locales := []string{"zh_cn", "zh_tw", "en_us"}
-	for loc := range byLoc {
-		if loc != "zh_cn" && loc != "zh_tw" && loc != "en_us" {
-			locales = append(locales, loc)
-		}
-	}
-	sort.Strings(locales[3:])
 	for _, loc := range locales {
+		loc = strings.ToLower(strings.ReplaceAll(loc, "-", "_"))
 		m := byLoc[loc]
 		for _, key := range keys {
 			if v := strings.TrimSpace(m[key]); v != "" {
@@ -386,6 +576,42 @@ func (s *Store) BlockName(ns, block string) (string, bool) {
 		}
 	}
 	return "", false
+}
+func defaultVariantScore(props map[string]string) int {
+	score := 0
+	for k, v := range props {
+		switch k {
+		case "facing":
+			if v != "north" {
+				score += 2
+			}
+		case "half", "type":
+			if v != "bottom" {
+				score += 4
+			}
+		case "shape":
+			if v != "straight" {
+				score += 6
+			}
+		case "axis":
+			if v != "y" {
+				score += 2
+			}
+		case "hinge":
+			if v != "left" {
+				score += 1
+			}
+		case "open", "powered", "lit", "waterlogged", "in_wall", "attached", "hanging", "conditional", "locked", "signal_fire", "persistent", "snowy":
+			if v != "false" {
+				score += 3
+			}
+		case "north", "south", "east", "west", "up", "down":
+			if v == "true" {
+				score += 2
+			}
+		}
+	}
+	return score
 }
 func (s *Store) Texture(ref string) image.Image {
 	if s == nil {

@@ -15,7 +15,7 @@ func StateColor(state model.BlockState) RGBA {
 	if state.IsAir() {
 		return RGBA{}
 	}
-	key := modPrefix() + state.String()
+	key := assetPrefix() + state.String()
 	if v, ok := stateCache.Load(key); ok {
 		return v.(RGBA)
 	}

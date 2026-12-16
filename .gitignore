@@ -16,3 +16,4 @@ Thumbs.db
 *.log
 example/
 mods/
+/versions/

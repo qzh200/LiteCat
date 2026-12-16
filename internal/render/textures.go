@@ -101,7 +101,9 @@ func clampColor(v float64) uint8 {
 	}
 	return uint8(math.Round(v))
 }
-func modPrefix() string { return strconv.FormatUint(modres.Generation(), 10) + "|" }
+func assetPrefix() string {
+	return strconv.FormatUint(modres.Generation(), 10) + ":" + strconv.FormatUint(modres.VanillaGeneration(), 10) + "|"
+}
 func tintAlpha(st model.BlockState, base string, tintIndex int) (tintKind, uint8) {
 	alpha := specialAlpha(base)
 	if tintIndex < 0 {
@@ -166,31 +168,34 @@ func isNearGray(raw *[256]RGBA) bool {
 	}
 	return total > 0 && gray*10 >= total*8
 }
-func officialRaw(name string) (*[256]RGBA, bool) {
-	if v, ok := rawCache.Load(name); ok {
-		raw := v.([256]RGBA)
-		return &raw, true
+func officialImage(name string) image.Image {
+	if st := modres.VanillaStore(); st != nil {
+		if img := st.Texture("minecraft:block/" + name); img != nil {
+			return img
+		}
 	}
 	data, err := assets.MCTextures.ReadFile("mctex/block/" + name + ".png")
 	if err != nil {
-		return nil, false
+		return nil
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
+		return nil
+	}
+	return img
+}
+func officialRaw(name string) (*[256]RGBA, bool) {
+	key := assetPrefix() + name
+	if v, ok := rawCache.Load(key); ok {
+		raw := v.([256]RGBA)
+		return &raw, true
+	}
+	img := officialImage(name)
+	if img == nil {
 		return nil, false
 	}
-	var raw [256]RGBA
-	b := img.Bounds()
-	for y := range 16 {
-		for x := range 16 {
-			if x >= b.Dx() || y >= b.Dy() {
-				continue
-			}
-			c := color.NRGBAModel.Convert(img.At(b.Min.X+x, b.Min.Y+y)).(color.NRGBA)
-			raw[y*16+x] = RGBA{R: c.R, G: c.G, B: c.B, A: c.A}
-		}
-	}
-	rawCache.Store(name, raw)
+	raw := texturePixelsFromImage(img)
+	rawCache.Store(key, raw)
 	return &raw, true
 }
 func vanillaTextureName(ref string) (string, bool) {
@@ -211,7 +216,7 @@ func vanillaTextureName(ref string) (string, bool) {
 	return path, true
 }
 func loadOfficial(name string, tint tintKind, alpha uint8) *Texture {
-	key := "o|" + name + "|" + strconv.Itoa(int(tint)) + "|" + strconv.Itoa(int(alpha))
+	key := "o|" + assetPrefix() + name + "|" + strconv.Itoa(int(tint)) + "|" + strconv.Itoa(int(alpha))
 	return cachedTexture(key, func() *Texture {
 		rawPtr, ok := officialRaw(name)
 		if !ok {
@@ -244,7 +249,7 @@ func modTexture(ref string) *Texture {
 	if ref == "" {
 		return nil
 	}
-	return cachedTexture("m|"+modPrefix()+ref, func() *Texture {
+	return cachedTexture("m|"+assetPrefix()+ref, func() *Texture {
 		img := modres.Active().Texture(ref)
 		if img == nil {
 			return nil
@@ -367,7 +372,7 @@ func quadTexture(ns string, q modres.Quad, tint tintKind, alpha uint8) *Texture 
 		if !q.HasUV && q.UVRot == 0 {
 			return refTexture(ns, q.Tex, tint, alpha)
 		}
-		return cachedTexture("vq|"+quadKey(ns, q, tint, alpha), func() *Texture {
+		return cachedTexture("vq|"+assetPrefix()+quadKey(ns, q, tint, alpha), func() *Texture {
 			base := refTexture(ns, q.Tex, tint, alpha)
 			if base == nil {
 				return nil
@@ -385,7 +390,7 @@ func quadTexture(ns string, q modres.Quad, tint tintKind, alpha uint8) *Texture 
 	if !q.HasUV && q.UVRot == 0 {
 		return modTexture(q.Tex)
 	}
-	return cachedTexture("mq|"+modPrefix()+quadKey(ns, q, tint, alpha), func() *Texture {
+	return cachedTexture("mq|"+assetPrefix()+quadKey(ns, q, tint, alpha), func() *Texture {
 		base := modTexture(q.Tex)
 		if base == nil {
 			return nil
@@ -401,13 +406,9 @@ func quadTexture(ns string, q modres.Quad, tint tintKind, alpha uint8) *Texture 
 	})
 }
 func waterFlowTexture() *Texture {
-	return cachedTexture("water|flow", func() *Texture {
-		data, err := assets.MCTextures.ReadFile("mctex/block/water_flow.png")
-		if err != nil {
-			return nil
-		}
-		img, _, err := image.Decode(bytes.NewReader(data))
-		if err != nil {
+	return cachedTexture("water|flow|"+assetPrefix(), func() *Texture {
+		img := officialImage("water_flow")
+		if img == nil {
 			return nil
 		}
 		b := img.Bounds()
@@ -449,7 +450,7 @@ func waterFlowTexture() *Texture {
 }
 func waterFlowTurnsTex(turns int) *Texture {
 	turns = ((turns % 4) + 4) % 4
-	return cachedTexture("water|flow|"+strconv.Itoa(turns), func() *Texture {
+	return cachedTexture("water|flow|"+assetPrefix()+strconv.Itoa(turns), func() *Texture {
 		return rotateTexCW(waterFlowTexture(), turns)
 	})
 }
@@ -630,7 +631,7 @@ func faceTexture(st model.BlockState, face int) *Texture {
 	return fallbackFaceTexture(st, base)
 }
 func TextureForFace(st model.BlockState, face int) *Texture {
-	key := modPrefix() + st.String() + "|" + strconv.Itoa(face)
+	key := assetPrefix() + st.String() + "|" + strconv.Itoa(face)
 	if v, ok := textureCache.Load(key); ok {
 		return v.(*Texture)
 	}
@@ -639,7 +640,7 @@ func TextureForFace(st model.BlockState, face int) *Texture {
 	return tex
 }
 func TextureForIcon(st model.BlockState) *Texture {
-	key := modPrefix() + st.String()
+	key := assetPrefix() + st.String()
 	if v, ok := iconCache.Load(key); ok {
 		return v.(*Texture)
 	}
