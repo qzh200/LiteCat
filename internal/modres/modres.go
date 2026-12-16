@@ -39,6 +39,7 @@ type Store struct {
 	langs      map[string]map[string]map[string]string
 	decoded    sync.Map
 	resolved   sync.Map
+	entityTex  sync.Map
 	generation uint64
 	vanilla    bool
 }
@@ -158,6 +159,146 @@ func (s *Store) BlockIDs() []string {
 	}
 	sort.Strings(ids)
 	return ids
+}
+
+// EntityIDs returns every entity id described by this store's language files
+// ("entity.<ns>.<path>"). Vanilla clients ship entity names in lang/en_us.json,
+// so official versions and mod jars/folders can both contribute entities.
+func (s *Store) EntityIDs() []string {
+	if s == nil {
+		return nil
+	}
+	seen := map[string]struct{}{}
+	for ns, locales := range s.langs {
+		prefix := "entity." + ns + "."
+		for _, m := range locales {
+			for key := range m {
+				rest, ok := strings.CutPrefix(key, prefix)
+				if !ok || rest == "" || strings.ContainsRune(rest, '.') {
+					continue
+				}
+				seen[ns+":"+strings.ToLower(rest)] = struct{}{}
+			}
+		}
+	}
+	ids := make([]string, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+var entityTextureAliases = map[string]string{
+	"armor_stand":            "armorstand/wood",
+	"arrow":                  "projectiles/arrow",
+	"boat":                   "boat/oak",
+	"chest_boat":             "chest_boat/oak",
+	"chest_minecart":         "chest/normal",
+	"command_block_minecart": "minecart",
+	"elder_guardian":         "guardian_elder",
+	"ender_dragon":           "enderdragon/dragon",
+	"fishing_bobber":         "fishing_hook",
+	"furnace_minecart":       "minecart",
+	"giant":                  "zombie/zombie",
+	"hopper_minecart":        "minecart",
+	"killer_bunny":           "rabbit/caerbannog",
+	"llama_spit":             "llama/spit",
+	"magma_cube":             "slime/magmacube",
+	"mooshroom":              "cow/red_mooshroom",
+	"player":                 "player/wide/steve",
+	"polar_bear":             "bear/polarbear",
+	"shulker_bullet":         "shulker/shulker",
+	"skeleton_horse":         "horse/horse_skeleton",
+	"spawner_minecart":       "minecart",
+	"tnt_minecart":           "minecart",
+	"tropical_fish":          "fish/tropical_a",
+	"wither_skull":           "wither/wither",
+	"zombie_horse":           "horse/horse_zombie",
+}
+
+// EntityTexture resolves a representative entity texture from this store.
+// Official assets and mod jars/folders both store entity textures under
+// textures/entity/, so exact, folder and alias matches cover both sources.
+func (s *Store) EntityTexture(ns, entity string) image.Image {
+	if s == nil || entity == "" {
+		return nil
+	}
+	if strings.ContainsRune(entity, ':') {
+		ns, entity = splitRef(entity)
+	}
+	if ns == "" {
+		ns = "minecraft"
+	}
+	entity = strings.ToLower(strings.TrimSpace(entity))
+	if entity == "" {
+		return nil
+	}
+	cacheKey := ns + ":" + entity
+	if v, ok := s.entityTex.Load(cacheKey); ok {
+		ref := v.(string)
+		if ref == "" {
+			return nil
+		}
+		return s.Texture(ref)
+	}
+	best := s.resolveEntityTexture(ns, entity)
+	s.entityTex.Store(cacheKey, best)
+	if best == "" {
+		return nil
+	}
+	return s.Texture(best)
+}
+
+func (s *Store) resolveEntityTexture(ns, entity string) string {
+	prefix := ns + ":entity/"
+	if alias, ok := entityTextureAliases[entity]; ok {
+		if _, exists := s.textures[prefix+alias]; exists {
+			return prefix + alias
+		}
+	}
+	best, bestScore := "", 0
+	for key := range s.textures {
+		if !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		rel := strings.TrimPrefix(key, prefix)
+		base := rel
+		if i := strings.LastIndexByte(rel, '/'); i >= 0 {
+			base = rel[i+1:]
+		}
+		score := 0
+		switch {
+		case rel == entity:
+			score = 100
+		case rel == entity+"/"+entity:
+			score = 95
+		case base == entity:
+			score = 90
+		case strings.HasPrefix(base, entity+"_"):
+			score = 70 - len(base)
+		case strings.HasPrefix(rel, entity+"/"):
+			score = 60 - len(rel)
+		}
+		if score > bestScore || (score == bestScore && score > 0 && key < best) {
+			best, bestScore = key, score
+		}
+	}
+	return best
+}
+
+// EntityIcon resolves the default texture for an entity id, preferring the
+// active official version for minecraft:* entities and loaded mods otherwise.
+func EntityIcon(id string) image.Image {
+	ns, path := splitRef(id)
+	st := Active()
+	if ns == "minecraft" {
+		st = VanillaStore()
+	}
+	if st == nil {
+		return nil
+	}
+	return st.EntityTexture(ns, path)
 }
 func propsFromCond(cond string) map[string]string {
 	var out map[string]string

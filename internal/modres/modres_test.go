@@ -41,7 +41,7 @@ func buildModJar(t *testing.T) []byte {
 		}
 	}
 	text := func(s string) []byte { return []byte(s) }
-	add("assets/demo/lang/zh_cn.json", text(`{"block.demo.core":"演示核心","block.demo.facing_box":"朝向方块","block.demo.lamp":"演示灯","block.demo.custom":"自定义模型块","block.demo.cross":"演示作物","block.demo.anim":"动画方块","block.demo.child":"子模型方块","block.demo.log":"演示原木","block.demo.test_slab":"演示台阶","block.demo.guess_box":"猜测贴图方块","block.demo.only_item":"仅物品贴图方块"}`))
+	add("assets/demo/lang/zh_cn.json", text(`{"block.demo.core":"演示核心","block.demo.facing_box":"朝向方块","block.demo.lamp":"演示灯","block.demo.custom":"自定义模型块","block.demo.cross":"演示作物","block.demo.anim":"动画方块","block.demo.child":"子模型方块","block.demo.log":"演示原木","block.demo.test_slab":"演示台阶","block.demo.guess_box":"猜测贴图方块","block.demo.only_item":"仅物品贴图方块","entity.demo.robot":"演示机器人"}`))
 	add("assets/demo/lang/en_us.json", text(`{"block.demo.core":"Demo Core","block.demo.en_only":"English Only Block"}`))
 	img := solidPNG(t, color.NRGBA{R: 220, G: 20, B: 20, A: 255})
 	for _, n := range []string{"core", "child_parent"} {
@@ -51,6 +51,7 @@ func buildModJar(t *testing.T) []byte {
 		add("assets/demo/textures/block/"+n+".png", img)
 	}
 	add("assets/demo/textures/item/only_item.png", img)
+	add("assets/demo/textures/entity/robot.png", img)
 	add("assets/demo/textures/block/anim.png", func() []byte {
 		im := image.NewNRGBA(image.Rect(0, 0, 16, 32))
 		for y := range 32 {
@@ -188,6 +189,18 @@ func TestLoadDirCreatesFolderReadsJarAndResolvesModels(t *testing.T) {
 	}
 	if Active().Texture("demo:block/missing") != nil {
 		t.Fatal("missing texture resolved")
+	}
+	if ids := Active().EntityIDs(); len(ids) != 1 || ids[0] != "demo:robot" {
+		t.Fatalf("EntityIDs = %v, want [demo:robot]", ids)
+	}
+	if cn, ok := Active().EntityName("demo", "robot"); !ok || cn != "演示机器人" {
+		t.Fatalf("EntityName = %q,%v", cn, ok)
+	}
+	if img := Active().EntityTexture("demo", "robot"); img == nil || img.Bounds().Dx() != 16 {
+		t.Fatalf("mod entity texture = %v", img)
+	}
+	if Active().EntityTexture("demo", "missing") != nil {
+		t.Fatal("missing mod entity texture resolved")
 	}
 	Reset()
 	if _, ok := Active().BlockName("demo", "core"); ok {

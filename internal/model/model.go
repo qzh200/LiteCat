@@ -42,10 +42,25 @@ type BlockEntity struct {
 	Sign *SignData
 }
 type Entity struct {
-	ID   string     // canonical namespaced entity id, e.g. minecraft:pig
-	Pos  [3]float64 // region-local feet position
-	Data []byte     // canonical entity NBT compound (unnamed root)
+	ID          string     // canonical namespaced entity id, e.g. minecraft:pig
+	Pos         [3]float64 // region-local feet position
+	Rotation    [2]float32 // yaw, pitch in degrees
+	RotationSet bool       // true when Rotation should be written into the entity NBT
+	Data        []byte     // canonical entity NBT compound (unnamed root)
 }
+
+// CanonicalEntityID normalizes an entity id to lowercase namespace:path.
+func CanonicalEntityID(id string) string {
+	id = strings.ToLower(strings.TrimSpace(id))
+	if id == "" {
+		return ""
+	}
+	if !strings.ContainsRune(id, ':') {
+		id = "minecraft:" + id
+	}
+	return id
+}
+
 type Region struct {
 	Name          string
 	Origin, Size  Vec3

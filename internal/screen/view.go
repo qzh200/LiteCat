@@ -50,6 +50,7 @@ func (s *State) view(c *ui.Context) {
 		ui.Row(c).Grow(1).Basis(0).MinHeight(0).Padding(bodyPad).Gap(bodyGap).AlignItems(ui.Stretch).Children(func() { s.leftSidebar(c, tk, bodyH); s.buildViewport(c, tk, winW, winH); s.rightSidebar(c, tk, bodyH) })
 		s.flushToasts(c)
 		s.blockEditorModal(c, tk)
+		s.entityEditorModal(c, tk)
 		s.exportModal(c, tk)
 		feedback.ToastHost(c, feedback.ToastHostProps{Placement: feedback.ToastBottomRight})
 	})
@@ -212,16 +213,36 @@ func (s *State) layerCard(c *ui.Context, tk *theme.Tokens) {
 }
 func (s *State) paletteCard(c *ui.Context, tk *theme.Tokens) {
 	blocks := s.refreshPalette()
+	entities := s.refreshEntityPalette()
 	hasModels := modres.VanillaStore() != nil
+	entityTab := s.paletteTab == "entity"
 	col := ui.Column(c).Grow(1).Basis(0).MinHeight(150).Padding(14).Gap(8).Radius(13).Background(cardBg(tk)).Border(1, cardBorder(tk))
 	col.Children(func() {
 		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, lucide.Palette()).FontSize(15).TextColor(tk.TextSecondary).Shrink(0)
-			ui.Text(c, "方块列表").FontSize(13).FontWeight(600).TextColor(tk.Text).SingleLine()
+			ui.Text(c, choose(entityTab, "实体列表", "方块列表")).FontSize(13).FontWeight(600).TextColor(tk.Text).SingleLine()
 			ui.Spacer(c).Grow(1)
-			when(hasModels, func() { pill(c, fmt.Sprintf("%d 种", len(blocks)), subtleFill(tk), tk.TextTertiary) })
+			when(hasModels, func() {
+				count := choose(entityTab, len(entities), len(blocks))
+				pill(c, fmt.Sprintf("%d 种", count), subtleFill(tk), tk.TextTertiary)
+			})
 		})
 		s.versionControls(c, tk)
+		if hasModels {
+			selectedTab := []string{choose(entityTab, "entity", "block")}
+			choice.ToggleGroup(c, &selectedTab, choice.ToggleGroupProps{
+				Items:   []choice.ToggleItem{{Value: "block", Label: "方块库"}, {Value: "entity", Label: "实体库"}},
+				Variant: choice.ToggleSegmented,
+				Size:    theme.Small,
+			})
+			if len(selectedTab) == 1 {
+				wantEntity := selectedTab[0] == "entity"
+				if wantEntity != entityTab {
+					s.paletteTab = choose(wantEntity, "entity", "")
+					s.needsFrame = true
+				}
+			}
+		}
 		if !hasModels {
 			ui.Column(c).Grow(1).Basis(0).AlignItems(ui.Center).Justify(ui.Center).Gap(4).Padding(10, 8).Children(func() {
 				ui.Icon(c, lucide.PackageOpen()).FontSize(20).TextColor(tk.TextTertiary)
@@ -230,66 +251,141 @@ func (s *State) paletteCard(c *ui.Context, tk *theme.Tokens) {
 			})
 			return
 		}
-		ui.Column(c).AlignItems(ui.Stretch).Children(func() {
-			field.SearchBar(c, &s.Query, field.SearchBarProps{Placeholder: "搜索方块 ID / 名称…", Size: theme.Small})
-		})
-		query := strings.ToLower(strings.TrimSpace(s.Query))
-		filtered := make([]paletteBlock, 0, len(blocks))
-		for _, b := range blocks {
-			if query == "" || strings.Contains(strings.ToLower(b.ID), query) ||
-				strings.Contains(strings.ToLower(b.Label), query) {
-				filtered = append(filtered, b)
+		when(entityTab, func() { s.entityPaletteContent(c, tk, entities) })
+		when(!entityTab, func() { s.blockPaletteContent(c, tk, blocks) })
+	})
+}
+func (s *State) blockPaletteContent(c *ui.Context, tk *theme.Tokens, blocks []paletteBlock) {
+	ui.Column(c).AlignItems(ui.Stretch).Children(func() {
+		field.SearchBar(c, &s.Query, field.SearchBarProps{Placeholder: "搜索方块 ID / 名称…", Size: theme.Small})
+	})
+	query := strings.ToLower(strings.TrimSpace(s.Query))
+	filtered := make([]paletteBlock, 0, len(blocks))
+	for _, b := range blocks {
+		if query == "" || strings.Contains(strings.ToLower(b.ID), query) ||
+			strings.Contains(strings.ToLower(b.Label), query) {
+			filtered = append(filtered, b)
+		}
+	}
+	if len(filtered) == 0 {
+		ui.Text(c, "没有匹配的方块").FontSize(12).TextColor(tk.TextTertiary)
+		return
+	}
+	if query != "" {
+		rank := func(b paletteBlock) int {
+			id, label := strings.ToLower(b.ID), strings.ToLower(b.Label)
+			short := id
+			if i := strings.LastIndexByte(short, ':'); i >= 0 {
+				short = short[i+1:]
+			}
+			switch {
+			case id == query || short == query || label == query:
+				return 0
+			case strings.HasPrefix(short, query) || strings.HasPrefix(label, query):
+				return 1
+			default:
+				return 2
 			}
 		}
-		if len(filtered) == 0 {
-			ui.Text(c, "没有匹配的方块").FontSize(12).TextColor(tk.TextTertiary)
-			return
-		}
-		if query != "" {
-			rank := func(b paletteBlock) int {
-				id, label := strings.ToLower(b.ID), strings.ToLower(b.Label)
-				short := id
-				if i := strings.LastIndexByte(short, ':'); i >= 0 {
-					short = short[i+1:]
-				}
-				switch {
-				case id == query || short == query || label == query:
-					return 0
-				case strings.HasPrefix(short, query) || strings.HasPrefix(label, query):
-					return 1
-				default:
-					return 2
-				}
-			}
-			sort.SliceStable(filtered, func(i, j int) bool { return rank(filtered[i]) < rank(filtered[j]) })
-		}
-		const maxRows = 120
-		displayRows := filtered[:min(len(filtered), maxRows)]
-		activeID := s.App.ActiveBlock.Name
-		scroll := layout.ScrollArea(c, layout.ScrollAreaProps{Direction: layout.Vertical}, func() {
-			ui.Column(c).Gap(2).Children(func() {
-				for i, b := range displayRows {
-					selected := b.ID == activeID
-					btn := ui.ButtonBase(c).Label(b.ID).Key(fmt.Sprintf("palette-%d-%s", i, b.ID)).Row().AlignSelf(ui.Stretch).Gap(8).Padding(5, 7).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-					when(selected, func() { btn.Background(brandSoft(tk)).Border(1, brandColor(tk).Alpha(0.55)) })
-					when(!selected && btn.Hovered(), func() { btn.Background(subtleFill(tk)) })
-					btn.Children(func() {
-						textureSwatch(c, tk, b.State, 18)
-						ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(0).Children(func() {
-							ui.Text(c, truncateRunes(b.Label, 22)).FontSize(12.5).FontWeight(550).TextColor(tk.Text).SingleLine()
-							ui.Text(c, truncateRunes(b.ID, 28)).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
-						})
+		sort.SliceStable(filtered, func(i, j int) bool { return rank(filtered[i]) < rank(filtered[j]) })
+	}
+	const maxRows = 120
+	displayRows := filtered[:min(len(filtered), maxRows)]
+	activeID := s.App.ActiveBlock.Name
+	scroll := layout.ScrollArea(c, layout.ScrollAreaProps{Direction: layout.Vertical}, func() {
+		ui.Column(c).Gap(2).Children(func() {
+			for i, b := range displayRows {
+				selected := b.ID == activeID
+				btn := ui.ButtonBase(c).Label(b.ID).Key(fmt.Sprintf("palette-%d-%s", i, b.ID)).Row().AlignSelf(ui.Stretch).Gap(8).Padding(5, 7).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				when(selected, func() { btn.Background(brandSoft(tk)).Border(1, brandColor(tk).Alpha(0.55)) })
+				when(!selected && btn.Hovered(), func() { btn.Background(subtleFill(tk)) })
+				btn.Children(func() {
+					textureSwatch(c, tk, b.State, 18)
+					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(0).Children(func() {
+						ui.Text(c, truncateRunes(b.Label, 22)).FontSize(12.5).FontWeight(550).TextColor(tk.Text).SingleLine()
+						ui.Text(c, truncateRunes(b.ID, 28)).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
 					})
-					overlay.Tooltip(c, btn, b.Label+" · "+b.ID, overlay.TooltipProps{})
-					when(btn.Clicked(), func() { s.setBrush(b.State) })
-				}
-				when(len(filtered) > maxRows, func() {
-					ui.Text(c, fmt.Sprintf("…还有 %d 种，请输入关键词筛选", len(filtered)-maxRows)).FontSize(11).TextColor(tk.TextTertiary).Padding(4, 6)
 				})
+				overlay.Tooltip(c, btn, b.Label+" · "+b.ID, overlay.TooltipProps{})
+				when(btn.Clicked(), func() { s.setBrush(b.State) })
+			}
+			when(len(filtered) > maxRows, func() {
+				ui.Text(c, fmt.Sprintf("…还有 %d 种，请输入关键词筛选", len(filtered)-maxRows)).FontSize(11).TextColor(tk.TextTertiary).Padding(4, 6)
 			})
 		})
-		scroll.Grow(1).Basis(0).MinHeight(90)
 	})
+	scroll.Grow(1).Basis(0).MinHeight(90)
+}
+func (s *State) entityPaletteContent(c *ui.Context, tk *theme.Tokens, entities []paletteEntity) {
+	ui.Column(c).AlignItems(ui.Stretch).Children(func() {
+		field.SearchBar(c, &s.EntityQuery, field.SearchBarProps{Placeholder: "搜索实体 ID / 名称…", Size: theme.Small})
+	})
+	active := model.CanonicalEntityID(s.ActiveEntity)
+	hint := choose(active != "", "当前实体画笔："+entityLabel(active)+" · 用“放置实体”点击视口", "点击实体设为画笔，再用“放置实体”工具点击视口")
+	ui.Text(c, truncateRunes(hint, 46)).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
+	if len(entities) == 0 {
+		ui.Text(c, "当前版本与模组没有提供实体列表").FontSize(12).TextColor(tk.TextTertiary)
+		return
+	}
+	query := strings.ToLower(strings.TrimSpace(s.EntityQuery))
+	filtered := make([]paletteEntity, 0, len(entities))
+	for _, e := range entities {
+		if query == "" || strings.Contains(strings.ToLower(e.ID), query) ||
+			strings.Contains(strings.ToLower(e.Label), query) {
+			filtered = append(filtered, e)
+		}
+	}
+	if len(filtered) == 0 {
+		ui.Text(c, "没有匹配的实体").FontSize(12).TextColor(tk.TextTertiary)
+		return
+	}
+	if query != "" {
+		rank := func(e paletteEntity) int {
+			id, label := strings.ToLower(e.ID), strings.ToLower(e.Label)
+			short := id
+			if i := strings.LastIndexByte(short, ':'); i >= 0 {
+				short = short[i+1:]
+			}
+			switch {
+			case id == query || short == query || label == query:
+				return 0
+			case strings.HasPrefix(short, query) || strings.HasPrefix(label, query):
+				return 1
+			default:
+				return 2
+			}
+		}
+		sort.SliceStable(filtered, func(i, j int) bool { return rank(filtered[i]) < rank(filtered[j]) })
+	}
+	const maxRows = 120
+	displayRows := filtered[:min(len(filtered), maxRows)]
+	scroll := layout.ScrollArea(c, layout.ScrollAreaProps{Direction: layout.Vertical}, func() {
+		ui.Column(c).Gap(2).Children(func() {
+			for i, e := range displayRows {
+				selected := e.ID == active
+				btn := ui.ButtonBase(c).Label(e.ID).Key(fmt.Sprintf("entity-palette-%d-%s", i, e.ID)).Row().AlignSelf(ui.Stretch).Gap(8).Padding(5, 7).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				when(selected, func() { btn.Background(brandSoft(tk)).Border(1, brandColor(tk).Alpha(0.55)) })
+				when(!selected && btn.Hovered(), func() { btn.Background(subtleFill(tk)) })
+				btn.Children(func() {
+					entitySwatch(c, tk, e.ID, 20)
+					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(0).Children(func() {
+						ui.Text(c, truncateRunes(e.Label, 22)).FontSize(12.5).FontWeight(550).TextColor(tk.Text).SingleLine()
+						ui.Text(c, truncateRunes(e.ID, 28)).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
+					})
+				})
+				overlay.Tooltip(c, btn, e.Label+" · "+e.ID, overlay.TooltipProps{})
+				when(btn.Clicked(), func() {
+					s.ActiveEntity = e.ID
+					s.LastAction = "实体画笔已设为 " + e.Label
+					s.needsFrame = true
+				})
+			}
+			when(len(filtered) > maxRows, func() {
+				ui.Text(c, fmt.Sprintf("…还有 %d 种，请输入关键词筛选", len(filtered)-maxRows)).FontSize(11).TextColor(tk.TextTertiary).Padding(4, 6)
+			})
+		})
+	})
+	scroll.Grow(1).Basis(0).MinHeight(70)
 }
 func (s *State) rightSidebar(c *ui.Context, tk *theme.Tokens, bodyH int) {
 	scroll := layout.ScrollArea(c, layout.ScrollAreaProps{Direction: layout.Vertical}, func() {
@@ -320,10 +416,14 @@ func (s *State) issuesCard(c *ui.Context, tk *theme.Tokens) {
 func (s *State) toolCard(c *ui.Context, tk *theme.Tokens) {
 	card(c, tk, "编辑工具", lucide.SlidersHorizontal(), func() {
 		tools := s.App.Tool
-		for row := range 2 {
+		for row := range (len(toolOrder) + 2) / 3 {
 			ui.Row(c).Gap(6).Children(func() {
 				for col := range 3 {
-					tool := toolOrder[row*3+col]
+					idx := row*3 + col
+					if idx >= len(toolOrder) {
+						continue
+					}
+					tool := toolOrder[idx]
 					info := toolMeta[tool]
 					variant := choose(tools == tool, action.Primary, action.Default)
 					btn := iconTextButton(c, info.Icon(), info.Label, variant, theme.Middle).Grow(1).Basis(0).PaddingX(6).Gap(4)
@@ -338,6 +438,22 @@ func (s *State) toolCard(c *ui.Context, tk *theme.Tokens) {
 		info := toolMeta[s.App.Tool]
 		ui.Column(c).Padding(8, 9).Radius(9).Background(subtleFill(tk)).Children(func() { ui.Text(c, info.Hint).FontSize(11.5).TextColor(tk.TextSecondary) })
 		dividerLine(c, tk)
+		if tools == editor.ToolPlaceEntity {
+			id := model.CanonicalEntityID(s.ActiveEntity)
+			brush := ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
+				entitySwatch(c, tk, id, 26)
+				ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(1).Children(func() {
+					ui.Text(c, "当前实体画笔").FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
+					label := choose(id != "", entityLabel(id), "未选择（在左侧实体库选择）")
+					ui.Text(c, truncateRunes(label, 30)).FontSize(12.5).FontWeight(600).TextColor(tk.Text).SingleLine()
+					when(id != "", func() {
+						ui.Text(c, truncateRunes(id, 34)).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
+					})
+				})
+			})
+			overlay.Tooltip(c, brush, choose(id != "", entityLabel(id)+" · "+id, "尚未选择实体画笔"), overlay.TooltipProps{})
+			return
+		}
 		active := s.App.ActiveBlock
 		brush := ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
 			textureSwatch(c, tk, active, 26)

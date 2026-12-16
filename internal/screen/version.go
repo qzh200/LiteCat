@@ -42,6 +42,7 @@ func (s *State) UseVersionManager(m *gamedata.Manager) {
 	s.versionSource = string(gamedata.SourceMirror)
 	s.Version = ""
 	s.paletteBlocks, s.paletteKey = nil, ""
+	s.paletteEntities, s.paletteEntityKey = nil, ""
 	if modres.VanillaStore() != nil {
 		modres.SetVanillaStore(nil)
 	}
@@ -78,6 +79,7 @@ func (s *State) activateVersion(version string) error {
 	s.Version = version
 	s.versionPick = version
 	s.paletteBlocks, s.paletteKey = nil, ""
+	s.paletteEntities, s.paletteEntityKey = nil, ""
 	blockIconCache = map[*render.Texture]*ui.Bitmap{}
 	s.invalidateScene()
 	s.needsFrame = true

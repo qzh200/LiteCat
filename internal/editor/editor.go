@@ -6,15 +6,20 @@ import "litecat/internal/model"
 
 type Tool int
 
-const ToolSelect, ToolPaint, ToolPlace, ToolFill, ToolErase, ToolEyedropper Tool = 0, 1, 2, 3, 4, 5
+const ToolSelect, ToolPaint, ToolPlace, ToolFill, ToolErase, ToolEyedropper, ToolPlaceEntity Tool = 0, 1, 2, 3, 4, 5, 6
 
 type Change struct {
 	Region, Index int
 	Old, New      uint32
 }
+type EntityChange struct {
+	Region, Index int
+	Old, New      *model.Entity // Old nil: added; New nil: deleted
+}
 type Batch struct {
-	Label   string
-	Changes []Change
+	Label         string
+	Changes       []Change
+	EntityChanges []EntityChange
 }
 type Selection struct {
 	Region       int
@@ -143,7 +148,7 @@ func (a *App) apply(regionIdx, x, y, z int, state model.BlockState, label string
 	}
 	newIdx, idx := r.Intern(state), r.Index(x, y, z)
 	if oldIdx := r.Blocks[idx]; oldIdx != newIdx {
-		a.push(Batch{label, []Change{{regionIdx, idx, oldIdx, newIdx}}})
+		a.push(Batch{Label: label, Changes: []Change{{regionIdx, idx, oldIdx, newIdx}}})
 		r.Blocks[idx] = newIdx
 		a.afterEdit()
 		return 1
@@ -193,7 +198,7 @@ func (a *App) FillAt(regionIdx, x, y, z int) (int, error) {
 		}
 	}
 	if len(changes) > 0 {
-		a.push(Batch{"填充", changes})
+		a.push(Batch{Label: "填充", Changes: changes})
 		a.afterEdit()
 	}
 	return len(changes), nil
@@ -244,8 +249,52 @@ func (a *App) SetSelectedState(state model.BlockState) int {
 	sel := a.Selected
 	return a.apply(sel.Region, sel.Local.X, sel.Local.Y, sel.Local.Z, state, "编辑方块")
 }
+func entityLocalPos(r *model.Region, world [3]float64) [3]float64 {
+	return [3]float64{world[0] - float64(r.Origin.X), world[1] - float64(r.Origin.Y), world[2] - float64(r.Origin.Z)}
+}
+func (a *App) AddEntity(regionIdx int, id string, worldPos [3]float64, yaw, pitch float32) (int, bool) {
+	r, ok := a.region(regionIdx)
+	id = model.CanonicalEntityID(id)
+	if !ok || id == "" {
+		return 0, false
+	}
+	e := &model.Entity{ID: id, Pos: entityLocalPos(r, worldPos), Rotation: [2]float32{yaw, pitch}, RotationSet: true}
+	idx := len(r.Entities)
+	r.Entities = append(r.Entities, e)
+	a.push(Batch{Label: "添加实体", EntityChanges: []EntityChange{{Region: regionIdx, Index: idx, New: e.Clone()}}})
+	a.afterEdit()
+	return idx, true
+}
+func (a *App) DeleteEntity(regionIdx, index int) bool {
+	r, ok := a.region(regionIdx)
+	if !ok || index < 0 || index >= len(r.Entities) || r.Entities[index] == nil {
+		return false
+	}
+	old := r.Entities[index]
+	r.Entities = append(r.Entities[:index], r.Entities[index+1:]...)
+	a.push(Batch{Label: "删除实体", EntityChanges: []EntityChange{{Region: regionIdx, Index: index, Old: old}}})
+	a.afterEdit()
+	return true
+}
+func (a *App) UpdateEntity(regionIdx, index int, id string, worldPos [3]float64, yaw, pitch float32) bool {
+	r, ok := a.region(regionIdx)
+	id = model.CanonicalEntityID(id)
+	if !ok || id == "" || index < 0 || index >= len(r.Entities) || r.Entities[index] == nil {
+		return false
+	}
+	old := r.Entities[index]
+	next := old.Clone()
+	next.ID, next.Pos, next.Rotation, next.RotationSet = id, entityLocalPos(r, worldPos), [2]float32{yaw, pitch}, true
+	if old.ID == next.ID && old.Pos == next.Pos && old.Rotation == next.Rotation && old.RotationSet == next.RotationSet {
+		return true
+	}
+	r.Entities[index] = next
+	a.push(Batch{Label: "编辑实体", EntityChanges: []EntityChange{{Region: regionIdx, Index: index, Old: old.Clone(), New: next.Clone()}}})
+	a.afterEdit()
+	return true
+}
 func (a *App) push(b Batch) {
-	if len(b.Changes) > 0 {
+	if len(b.Changes) > 0 || len(b.EntityChanges) > 0 {
 		a.undo = append(a.undo, b)
 		a.redo = nil
 	}
@@ -275,6 +324,51 @@ func (a *App) applyBatch(b Batch, inverse bool) {
 		r.Blocks[ch.Index] = ch.New
 		if inverse {
 			r.Blocks[ch.Index] = ch.Old
+		}
+	}
+	for i := len(b.EntityChanges) - 1; i >= 0; i-- {
+		a.applyEntityChange(b.EntityChanges[i], inverse)
+	}
+}
+func (a *App) applyEntityChange(ec EntityChange, inverse bool) {
+	r, ok := a.region(ec.Region)
+	if !ok {
+		return
+	}
+	remove := func() {
+		if ec.Index >= 0 && ec.Index < len(r.Entities) {
+			r.Entities = append(r.Entities[:ec.Index], r.Entities[ec.Index+1:]...)
+		}
+	}
+	insert := func(e *model.Entity) {
+		idx := ec.Index
+		if idx < 0 || idx > len(r.Entities) {
+			idx = len(r.Entities)
+		}
+		r.Entities = append(r.Entities, nil)
+		copy(r.Entities[idx+1:], r.Entities[idx:])
+		r.Entities[idx] = e.Clone()
+	}
+	switch {
+	case ec.Old == nil:
+		if inverse {
+			remove()
+		} else {
+			insert(ec.New)
+		}
+	case ec.New == nil:
+		if inverse {
+			insert(ec.Old)
+		} else {
+			remove()
+		}
+	default:
+		if ec.Index >= 0 && ec.Index < len(r.Entities) {
+			if inverse {
+				r.Entities[ec.Index] = ec.Old.Clone()
+			} else {
+				r.Entities[ec.Index] = ec.New.Clone()
+			}
 		}
 	}
 }

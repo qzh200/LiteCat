@@ -39,7 +39,7 @@ var shapeSuffixes = strings.Fields("_stairs 楼梯 _slab 台阶 _wall 墙 _fence
 var corals = strings.Fields("tube_coral 管珊瑚 brain_coral 脑纹珊瑚 bubble_coral 气泡珊瑚 fire_coral 火珊瑚 horn_coral 鹿角珊瑚")
 var coralSuffixes = map[string]string{"_block": "块", "_wall_fan": "墙扇", "_fan": "扇", "": ""}
 
-var entityExact = table(`item=物品 experience_orb=经验球 minecart=矿车 hopper_minecart=漏斗矿车 chest_minecart=箱子矿车 furnace_minecart=熔炉矿车 tnt_minecart=TNT矿车 spawner_minecart=刷怪笼矿车 command_block_minecart=命令方块矿车 armor_stand=盔甲架 villager=村民 wandering_trader=流浪商人 zombie_villager=僵尸村民 pig=猪 cow=牛 sheep=羊 chicken=鸡 rabbit=兔子 horse=马 donkey=驴 mule=骡 skeleton_horse=骷髅马 zombie_horse=僵尸马 camel=骆驼 llama=羊驼 trader_llama=行商羊驼 wolf=狼 cat=猫 ocelot=豹猫 fox=狐狸 bee=蜜蜂 bat=蝙蝠 squid=鱿鱼 glow_squid=发光鱿鱼 dolphin=海豚 cod=鳕鱼 salmon=鲑鱼 tropical_fish=热带鱼 pufferfish=河豚 zombie=僵尸 husk=尸壳 drowned=溺尸 skeleton=骷髅 stray=流浪者 wither_skeleton=凋灵骷髅 creeper=苦力怕 spider=蜘蛛 cave_spider=洞穴蜘蛛 silverfish=蠹虫 enderman=末影人 endermite=末影螨 witch=女巫 slime=史莱姆 magma_cube=岩浆怪 blaze=烈焰人 ghast=恶魂 hoglin=疣猪兽 zoglin=僵尸疣猪兽 piglin=猪灵 piglin_brute=猪灵蛮兵 zombified_piglin=僵尸猪灵 guardian=守卫者 elder_guardian=远古守卫者 shulker=潜影贝 phantom=幻翼 pillager=掠夺者 vindicator=卫道士 evoker=唤魔者 ravager=劫掠兽 vex=恼鬼 allay=悦灵 iron_golem=铁傀儡 snow_golem=雪傀儡 breeze=旋风人 bogged=沼骷髅 boat=船 chest_boat=运输船 raft=竹筏 chest_raft=运输竹筏 item_frame=物品展示框 painting=画 leash_knot=拴绳结 arrow=箭 spectral_arrow=光灵箭 trident=三叉戟 snowball=雪球 egg=鸡蛋 ender_pearl=末影珍珠 eye_of_ender=末影之眼 firework_rocket=烟花火箭 fireball=火球 small_fireball=小火球 lightning_bolt=闪电 area_effect_cloud=区域效果云 falling_block=下落的方块 tnt=激活的TNT end_crystal=末影水晶 player=玩家`)
+var entityExact = table(`axolotl=美西螈 frog=青蛙 tadpole=蝌蚪 goat=山羊 sniffer=嗅探兽 warden=监守者 strider=炽足兽 panda=熊猫 parrot=鹦鹉 polar_bear=北极熊 turtle=海龟 glow_item_frame=荧光物品展示框 item_display=物品展示 block_display=方块展示 text_display=文本展示 interaction=交互实体 marker=标记 illusioner=幻术师 giant=巨人 killer_bunny=杀手兔 shulker_bullet=潜影弹 llama_spit=羊驼唾液 dragon_fireball=末影龙火球 wither_skull=凋灵之首 item=物品 experience_orb=经验球 minecart=矿车 hopper_minecart=漏斗矿车 chest_minecart=箱子矿车 furnace_minecart=熔炉矿车 tnt_minecart=TNT矿车 spawner_minecart=刷怪笼矿车 command_block_minecart=命令方块矿车 armor_stand=盔甲架 villager=村民 wandering_trader=流浪商人 zombie_villager=僵尸村民 pig=猪 cow=牛 sheep=羊 chicken=鸡 rabbit=兔子 horse=马 donkey=驴 mule=骡 skeleton_horse=骷髅马 zombie_horse=僵尸马 camel=骆驼 llama=羊驼 trader_llama=行商羊驼 wolf=狼 cat=猫 ocelot=豹猫 fox=狐狸 bee=蜜蜂 bat=蝙蝠 squid=鱿鱼 glow_squid=发光鱿鱼 dolphin=海豚 cod=鳕鱼 salmon=鲑鱼 tropical_fish=热带鱼 pufferfish=河豚 zombie=僵尸 husk=尸壳 drowned=溺尸 skeleton=骷髅 stray=流浪者 wither_skeleton=凋灵骷髅 creeper=苦力怕 spider=蜘蛛 cave_spider=洞穴蜘蛛 silverfish=蠹虫 enderman=末影人 endermite=末影螨 witch=女巫 slime=史莱姆 magma_cube=岩浆怪 blaze=烈焰人 ghast=恶魂 hoglin=疣猪兽 zoglin=僵尸疣猪兽 piglin=猪灵 piglin_brute=猪灵蛮兵 zombified_piglin=僵尸猪灵 guardian=守卫者 elder_guardian=远古守卫者 shulker=潜影贝 phantom=幻翼 pillager=掠夺者 vindicator=卫道士 evoker=唤魔者 ravager=劫掠兽 vex=恼鬼 allay=悦灵 iron_golem=铁傀儡 snow_golem=雪傀儡 breeze=旋风人 bogged=沼骷髅 boat=船 chest_boat=运输船 raft=竹筏 chest_raft=运输竹筏 item_frame=物品展示框 painting=画 leash_knot=拴绳结 arrow=箭 spectral_arrow=光灵箭 trident=三叉戟 snowball=雪球 egg=鸡蛋 ender_pearl=末影珍珠 eye_of_ender=末影之眼 firework_rocket=烟花火箭 fireball=火球 small_fireball=小火球 lightning_bolt=闪电 area_effect_cloud=区域效果云 falling_block=下落的方块 tnt=激活的TNT end_crystal=末影水晶 player=玩家`)
 
 func EntityNameByID(name string) string {
 	ns, path := "minecraft", name
@@ -57,6 +57,13 @@ func EntityNameByID(name string) string {
 	}
 	if cn, ok := entityExact[path]; ok {
 		return cn
+	}
+	if ns == "minecraft" {
+		if st := modres.VanillaStore(); st != nil {
+			if en, ok := st.EntityNameLocale("minecraft", path, "en_us"); ok {
+				return en
+			}
+		}
 	}
 	return path
 }

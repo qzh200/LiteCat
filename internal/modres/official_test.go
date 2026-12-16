@@ -26,8 +26,10 @@ func TestLoadOfficialDirReadsBlocksModelsTexturesAndDefaults(t *testing.T) {
 	writeOfficialFile(t, dir, "assets/minecraft/blockstates/fence.json", []byte(`{"multipart":[{"when":{"north":"true"},"apply":{"model":"minecraft:block/stone"}},{"apply":{"model":"minecraft:block/stone"}}]}`))
 	writeOfficialFile(t, dir, "assets/minecraft/models/block/stone.json", []byte(`{"parent":"minecraft:block/cube_all","textures":{"all":"minecraft:block/stone"}}`))
 	writeOfficialFile(t, dir, "assets/minecraft/textures/block/stone.png", solidPNG(t, color.NRGBA{R: 12, G: 180, B: 90, A: 255}))
-	writeOfficialFile(t, dir, "assets/minecraft/lang/zh_cn.json", []byte(`{"block.minecraft.stone":"版本石头"}`))
-	writeOfficialFile(t, dir, "assets/minecraft/lang/en_us.json", []byte(`{"block.minecraft.stone":"Version Stone"}`))
+	writeOfficialFile(t, dir, "assets/minecraft/textures/entity/pig/pig.png", solidPNG(t, color.NRGBA{R: 240, G: 160, B: 170, A: 255}))
+	writeOfficialFile(t, dir, "assets/minecraft/textures/entity/armorstand/wood.png", solidPNG(t, color.NRGBA{R: 180, G: 130, B: 80, A: 255}))
+	writeOfficialFile(t, dir, "assets/minecraft/lang/zh_cn.json", []byte(`{"block.minecraft.stone":"版本石头","entity.minecraft.pig":"猪"}`))
+	writeOfficialFile(t, dir, "assets/minecraft/lang/en_us.json", []byte(`{"block.minecraft.stone":"Version Stone","entity.minecraft.pig":"Pig","entity.minecraft.cow":"Cow","entity.minecraft.armor_stand":"Armor Stand","entity.minecraft.tropical_fish.predefined.0":"Tropical Fish","entity.not_summonable":"Not Summonable"}`))
 	st, err := LoadOfficialDir(dir)
 	if err != nil {
 		t.Fatalf("LoadOfficialDir: %v", err)
@@ -57,6 +59,20 @@ func TestLoadOfficialDirReadsBlocksModelsTexturesAndDefaults(t *testing.T) {
 	fence := st.DefaultProps("minecraft", "fence")
 	if fence["north"] != "true" {
 		t.Fatalf("fence DefaultProps = %v", fence)
+	}
+	entities := st.EntityIDs()
+	wantEntities := []string{"minecraft:armor_stand", "minecraft:cow", "minecraft:pig"}
+	if !reflect.DeepEqual(entities, wantEntities) {
+		t.Fatalf("EntityIDs = %v, want %v", entities, wantEntities)
+	}
+	if img := st.EntityTexture("minecraft", "pig"); img == nil || img.Bounds().Dx() != 16 {
+		t.Fatalf("pig texture = %v", img)
+	}
+	if img := st.EntityTexture("minecraft", "armor_stand"); img == nil {
+		t.Fatal("armor_stand alias texture missing")
+	}
+	if img := st.EntityTexture("minecraft", "missing"); img != nil {
+		t.Fatalf("missing entity texture = %v", img)
 	}
 	if _, err := LoadOfficialDir(t.TempDir()); err == nil {
 		t.Fatal("LoadOfficialDir accepted a folder without blockstates")

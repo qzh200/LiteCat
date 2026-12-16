@@ -488,8 +488,9 @@ func loadScreenTestMod(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "mods")
 	must(t, os.MkdirAll(dir, 0o755))
 	entries := map[string][]byte{
-		"assets/demo/lang/zh_cn.json":              []byte(`{"block.demo.modwidget":"演示部件"}`),
+		"assets/demo/lang/zh_cn.json":              []byte(`{"block.demo.modwidget":"演示部件","entity.demo.robot":"演示机器人"}`),
 		"assets/demo/textures/block/modwidget.png": modScreenPNG(t),
+		"assets/demo/textures/entity/robot.png":    modScreenPNG(t),
 		"assets/demo/blockstates/modwidget.json":   []byte(`{"variants":{"":{"model":"demo:block/modwidget"}}}`),
 		"assets/demo/models/block/modwidget.json":  []byte(`{"parent":"minecraft:block/cube_all","textures":{"all":"demo:block/modwidget"}}`),
 	}
@@ -607,6 +608,52 @@ func TestBlockEditorEditsSelectedAndRegionCardHidden(t *testing.T) {
 	click(t, tt, "撤销")
 	eq(t, cellState(st, 0, 0, 0, 0).Name, "minecraft:oak_stairs")
 }
+func TestEntityPalettePlaceEditDeleteUndo(t *testing.T) {
+	loadScreenTestMod(t)
+	st, tt, _, _ := newStateWithDoc(t, smallCubeDoc(), "cube.litematic")
+	click(t, tt, "实体库")
+	has(t, tt, "实体列表", "猪", "村民", "盔甲架")
+	st.EntityQuery = "robot"
+	tt.Frame()
+	has(t, tt, "演示机器人", "demo:robot")
+	click(t, tt, "demo:robot")
+	ok(t, st.ActiveEntity == "demo:robot" && st.LastAction == "实体画笔已设为 演示机器人", "active entity=%q action=%q", st.ActiveEntity, st.LastAction)
+	click(t, tt, "放置实体")
+	eq(t, st.App.Tool, editor.ToolPlaceEntity)
+	clickWorld(t, tt, st, model.Vec3{X: 1, Y: 1, Z: 1})
+	ok(t, st.App.Doc.EntityCount() == 1 && st.SelectedEntity != nil, "entity not placed: count=%d sel=%+v", st.App.Doc.EntityCount(), st.SelectedEntity)
+	placed, okSel := st.selectedEntity()
+	ok(t, okSel && placed.Entity.ID == "demo:robot", "placed entity = %+v ok=%v", placed, okSel)
+	has(t, tt, "演示机器人", "编辑实体信息", "删除实体", "朝向 Yaw")
+	click(t, tt, "编辑实体信息")
+	settle(tt, 200*time.Millisecond)
+	ok(t, st.EntityEditOpen, "entity editor did not open")
+	has(t, tt, "编辑实体信息", "实体 ID", "Yaw", "Pitch")
+	st.entityEditID = "Pig"
+	st.entityEditX, st.entityEditY, st.entityEditZ = "3.25", "0", "2.5"
+	st.entityEditYaw, st.entityEditPitch = "90", "15"
+	tt.Frame()
+	click(t, tt, "应用")
+	settle(tt, 150*time.Millisecond)
+	ok(t, !st.EntityEditOpen, "entity editor stayed open: %q", st.entityEditErr)
+	e := st.App.Doc.Regions[0].Entities[0]
+	ok(t, e.ID == "minecraft:pig" && e.Pos == [3]float64{3.25, 0, 2.5} && e.RotationSet && e.Rotation == [2]float32{90, 15}, "edited entity = %+v", e)
+	has(t, tt, "猪", "朝向 Yaw 90.0° · 俯仰 Pitch 15.0°")
+	click(t, tt, "删除实体")
+	ok(t, st.App.Doc.EntityCount() == 0 && st.SelectedEntity == nil, "entity not deleted: count=%d sel=%+v", st.App.Doc.EntityCount(), st.SelectedEntity)
+	click(t, tt, "撤销")
+	ok(t, st.App.Doc.EntityCount() == 1 && st.App.Doc.Regions[0].Entities[0].ID == "minecraft:pig", "undo delete failed: %d", st.App.Doc.EntityCount())
+	click(t, tt, "撤销")
+	eq(t, st.App.Doc.Regions[0].Entities[0].ID, "demo:robot")
+	click(t, tt, "重做")
+	eq(t, st.App.Doc.Regions[0].Entities[0].ID, "minecraft:pig")
+	click(t, tt, "撤销")
+	click(t, tt, "撤销")
+	ok(t, st.App.Doc.EntityCount() == 0, "undo add failed: %d", st.App.Doc.EntityCount())
+	click(t, tt, "重做")
+	ok(t, st.App.Doc.EntityCount() == 1 && st.App.Doc.Regions[0].Entities[0].ID == "demo:robot", "redo add failed: count=%d", st.App.Doc.EntityCount())
+}
+
 func TestEntityCardSelectionAndViewportMarker(t *testing.T) {
 	doc := model.NewDocument(model.FormatLitematic)
 	r := model.EmptyRegion("village", model.Vec3{}, model.Vec3{X: 3, Y: 3, Z: 3})

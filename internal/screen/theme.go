@@ -4,16 +4,37 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 	"litecat/internal/assets"
 	"litecat/internal/mcnames"
 	"litecat/internal/model"
+	"litecat/internal/modres"
 	"litecat/internal/render"
 	"strconv"
 	"strings"
 )
 
 var blockIconCache = map[*render.Texture]*ui.Bitmap{}
+var entityIconCache = map[string]*ui.Bitmap{}
+
+func entitySwatch(c *ui.Context, tk *theme.Tokens, id string, size float32) ui.Element {
+	img := modres.EntityIcon(id)
+	if img == nil {
+		ph := ui.Column(c).Size(size, size).Shrink(0).Radius(4).Background(subtleFill(tk)).AlignItems(ui.Center).Justify(ui.Center)
+		ph.Children(func() { ui.Icon(c, lucide.Ghost()).FontSize(size * 0.72).TextColor(tk.TextTertiary) })
+		return ph
+	}
+	key := uint64String(modres.Generation()) + ":" + uint64String(modres.VanillaGeneration()) + ":" + id
+	bm := entityIconCache[key]
+	when(bm == nil, func() { bm = ui.NewBitmap(img); entityIconCache[key] = bm })
+	box := ui.Box(c).Size(size, size).Shrink(0).Radius(4).Clip().Background(subtleFill(tk))
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		p.Image(bm, r, ui.FillBox)
+		p.Stroke(r, tk.BorderSecondary, 4, 1)
+	})
+	return box
+}
 
 func actionButton(c *ui.Context, svg *ui.SVG, props action.ActionIconProps, disabled bool, onClick func()) {
 	b := action.ActionIcon(c, svg, props)

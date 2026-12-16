@@ -243,16 +243,6 @@ func encodeRegionEntities(region *model.Region) []nbt.Value {
 	return out
 }
 
-func canonicalEntityID(id string) string {
-	id = strings.ToLower(strings.TrimSpace(id))
-	if id == "" {
-		return ""
-	}
-	if !strings.ContainsRune(id, ':') {
-		id = "minecraft:" + id
-	}
-	return id
-}
 func readVec3Doubles(v nbt.Value) ([3]float64, bool) {
 	var out [3]float64
 	list, ok := v.AsList()
@@ -291,8 +281,8 @@ func newEntity(id string, pos [3]float64, payload nbt.Value) *model.Entity {
 	if payload.Type != nbt.TagCompound {
 		payload = nbt.NewCompound()
 	}
-	if id = canonicalEntityID(id); id == "" {
-		id = canonicalEntityID(stringOr(payload.Get("id"), stringOr(payload.Get("Id"), "")))
+	if id = model.CanonicalEntityID(id); id == "" {
+		id = model.CanonicalEntityID(stringOr(payload.Get("id"), stringOr(payload.Get("Id"), "")))
 	}
 	if id == "" {
 		return nil
@@ -303,21 +293,32 @@ func newEntity(id string, pos [3]float64, payload nbt.Value) *model.Entity {
 	if err != nil {
 		return nil
 	}
-	return &model.Entity{ID: id, Pos: pos, Data: data}
+	e := &model.Entity{ID: id, Pos: pos, Data: data}
+	if list, ok := payload.Get("Rotation").AsList(); ok && len(list) >= 2 {
+		yaw, okYaw := list[0].AsFloat64()
+		pitch, okPitch := list[1].AsFloat64()
+		if okYaw && okPitch {
+			e.Rotation, e.RotationSet = [2]float32{float32(yaw), float32(pitch)}, true
+		}
+	}
+	return e
 }
 func entityPayload(e *model.Entity) nbt.Value {
 	payload, ok := decodeEntityPayload(e.Data)
 	if !ok {
 		payload = nbt.NewCompound()
 	}
-	id := canonicalEntityID(e.ID)
+	id := model.CanonicalEntityID(e.ID)
 	if id == "" {
-		id = canonicalEntityID(stringOr(payload.Get("id"), ""))
+		id = model.CanonicalEntityID(stringOr(payload.Get("id"), ""))
 	}
 	if id != "" {
 		payload.Set("id", nbt.NewString(id))
 	}
 	payload.Set("Pos", writeVec3Doubles(e.Pos))
+	if e.RotationSet {
+		payload.Set("Rotation", nbt.NewList(nbt.TagFloat, []nbt.Value{nbt.NewFloat(e.Rotation[0]), nbt.NewFloat(e.Rotation[1])}))
+	}
 	return payload
 }
 func appendEntity(region *model.Region, e *model.Entity) {
@@ -1025,7 +1026,7 @@ func encodeSchem(doc *model.Document) (EncodeResult, error) {
 			continue
 		}
 		payload := entityPayload(e)
-		id := canonicalEntityID(stringOr(payload.Get("id"), e.ID))
+		id := model.CanonicalEntityID(stringOr(payload.Get("id"), e.ID))
 		data, err := nbt.Encode("", payload)
 		if err != nil {
 			continue

@@ -40,7 +40,7 @@ func testEntity(t *testing.T, id string, pos [3]float64, extra ...nbt.Entry) *mo
 	entries := append([]nbt.Entry{eStr("id", id), ent("Pos", writeVec3Doubles(pos)), ent("Rotation", nbt.NewList(nbt.TagFloat, []nbt.Value{nbt.NewFloat(90), nbt.NewFloat(0)}))}, extra...)
 	data, err := nbt.Encode("", nbt.NewCompound(entries...))
 	must(t, err == nil, "encode entity: %v", err)
-	return &model.Entity{ID: id, Pos: pos, Data: data}
+	return &model.Entity{ID: id, Pos: pos, Rotation: [2]float32{90, 0}, RotationSet: true, Data: data}
 }
 func TestEntitiesAcrossFormats(t *testing.T) {
 	doc := model.NewDocument(model.FormatLitematic)
@@ -56,7 +56,8 @@ func TestEntitiesAcrossFormats(t *testing.T) {
 		must(t, back.EntityCount() == 2, "%s entity count = %d, want 2", f, back.EntityCount())
 		got := back.Regions[0].Entities
 		for i, want := range []*model.Entity{villager, robot} {
-			must(t, got[i].ID == want.ID && got[i].Pos == want.Pos, "%s entity %d = %+v, want %s %v", f, i, got[i], want.ID, want.Pos)
+			must(t, got[i].ID == want.ID && got[i].Pos == want.Pos && got[i].Rotation == want.Rotation && got[i].RotationSet == want.RotationSet,
+				"%s entity %d = %+v, want %s %v rot=%v", f, i, got[i], want.ID, want.Pos, want.Rotation)
 			v, _, err := nbt.Decode(got[i].Data)
 			must(t, err == nil && v.Type == nbt.TagCompound, "%s entity %d payload invalid: %v", f, i, err)
 			must(t, stringOr(v.Get("id"), "") == want.ID, "%s entity %d id payload = %q", f, i, stringOr(v.Get("id"), ""))
@@ -65,6 +66,18 @@ func TestEntitiesAcrossFormats(t *testing.T) {
 		}
 		v, _, err := nbt.Decode(got[0].Data)
 		must(t, err == nil && stringOr(v.Get("CustomName"), "") == `"Bob"` && v.Has("Rotation"), "%s entity payload fields lost: %s", f, v.DebugString())
+	}
+	// Model edits drive the canonical payload on export: new entity without
+	// Data, changed id/position/rotation.
+	edited := model.NewDocument(model.FormatLitematic)
+	er := model.EmptyRegion("edit", v3(1, 0, 2), v3(2, 2, 2))
+	er.Entities = []*model.Entity{{ID: "Pig", Pos: [3]float64{0.5, 1, 0.5}, Rotation: [2]float32{45, -10}, RotationSet: true}}
+	edited.AddRegion(er)
+	for _, f := range model.AllFormats {
+		back := dec(t, enc(t, edited, f).Data, f)
+		e := back.Regions[0].Entities[0]
+		must(t, e.ID == "minecraft:pig" && e.Pos == [3]float64{0.5, 1, 0.5} && e.RotationSet && e.Rotation == [2]float32{45, -10},
+			"%s edited entity round-trip = %+v", f, e)
 	}
 	root, _, _, err := nbt.DecodeAny(enc(t, doc, model.FormatSchem).Data)
 	must(t, err == nil, "schem entities decode: %v", err)

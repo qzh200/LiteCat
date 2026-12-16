@@ -18,6 +18,22 @@ func testDoc() *model.Document {
 	doc.AddRegion(r)
 	return doc
 }
+func TestEditorEntityAddEditDeleteUndo(t *testing.T) {
+	a := New(testDoc(), "")
+	idx, ok := a.AddEntity(0, "Pig", [3]float64{11.5, 20, 30.5}, 30, 10)
+	ck(t, ok && idx == 0 && a.Doc.EntityCount() == 1 && a.Dirty, "add entity idx=%d ok=%v", idx, ok)
+	e := a.Doc.Regions[0].Entities[0]
+	ck(t, e.ID == "minecraft:pig" && e.Pos == [3]float64{1.5, 0, 0.5} && e.Rotation == [2]float32{30, 10} && e.RotationSet, "added entity = %+v", e)
+	ck(t, a.UpdateEntity(0, 0, "minecraft:cow", [3]float64{12.25, 21, 30}, 90, -5), "update failed")
+	e = a.Doc.Regions[0].Entities[0]
+	ck(t, e.ID == "minecraft:cow" && e.Pos == [3]float64{2.25, 1, 0} && e.Rotation == [2]float32{90, -5}, "updated entity = %+v", e)
+	ck(t, !a.UpdateEntity(0, 5, "minecraft:cow", [3]float64{}, 0, 0), "invalid index updated")
+	ck(t, a.DeleteEntity(0, 0) && a.Doc.EntityCount() == 0, "delete failed")
+	ck(t, a.Undo() && a.Doc.EntityCount() == 1 && a.Doc.Regions[0].Entities[0].ID == "minecraft:cow", "undo delete failed")
+	ck(t, a.Undo() && a.Doc.Regions[0].Entities[0].ID == "minecraft:pig", "undo edit failed")
+	ck(t, a.Undo() && a.Doc.EntityCount() == 0, "undo add failed")
+	ck(t, a.Redo() && a.Doc.EntityCount() == 1 && a.Doc.Regions[0].Entities[0].ID == "minecraft:pig", "redo add failed")
+}
 func TestEditorTools(t *testing.T) {
 	a := New(testDoc(), "")
 	ck(t, a.ActiveBlock.Name == "minecraft:dirt" || a.ActiveBlock.Name == "minecraft:stone", "default active = %v", a.ActiveBlock)

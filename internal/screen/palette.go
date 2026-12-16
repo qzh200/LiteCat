@@ -14,6 +14,10 @@ type paletteBlock struct {
 	Label string
 	State model.BlockState
 }
+type paletteEntity struct {
+	ID    string
+	Label string
+}
 
 func splitPaletteID(id string) (ns, block string) {
 	if a, b, ok := strings.Cut(id, ":"); ok {
@@ -69,6 +73,49 @@ func (s *State) refreshPalette() []paletteBlock {
 	})
 	s.paletteBlocks, s.paletteKey = blocks, key
 	return blocks
+}
+
+// refreshEntityPalette rebuilds the entity catalog from the active runtime
+// official version plus loaded mods, keyed by entity ID. Official clients ship
+// entity names in lang/en_us.json and textures under textures/entity/; mods
+// contribute the same keys through their own assets.
+func (s *State) refreshEntityPalette() []paletteEntity {
+	key := uint64String(modres.Generation()) + ":" + uint64String(modres.VanillaGeneration())
+	if s.paletteEntities != nil && s.paletteEntityKey == key {
+		return s.paletteEntities
+	}
+	official := modres.VanillaStore()
+	if official == nil {
+		s.paletteEntities, s.paletteEntityKey = []paletteEntity{}, key
+		return nil
+	}
+	mods := modres.Active()
+	seen := map[string]struct{}{}
+	entities := make([]paletteEntity, 0, 200)
+	addStore := func(st *modres.Store) {
+		if st == nil {
+			return
+		}
+		for _, id := range st.EntityIDs() {
+			if _, dup := seen[id]; dup {
+				continue
+			}
+			seen[id] = struct{}{}
+			entities = append(entities, paletteEntity{ID: id, Label: mcnames.EntityNameByID(id)})
+		}
+	}
+	addStore(official)
+	addStore(mods)
+	sort.SliceStable(entities, func(i, j int) bool {
+		mi := strings.HasPrefix(entities[i].ID, "minecraft:")
+		mj := strings.HasPrefix(entities[j].ID, "minecraft:")
+		if mi != mj {
+			return mi
+		}
+		return entities[i].ID < entities[j].ID
+	})
+	s.paletteEntities, s.paletteEntityKey = entities, key
+	return entities
 }
 
 func uint64String(v uint64) string {
