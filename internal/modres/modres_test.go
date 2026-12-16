@@ -190,17 +190,10 @@ func TestLoadDirCreatesFolderReadsJarAndResolvesModels(t *testing.T) {
 	if Active().Texture("demo:block/missing") != nil {
 		t.Fatal("missing texture resolved")
 	}
-	if ids := Active().EntityIDs(); len(ids) != 1 || ids[0] != "demo:robot" {
-		t.Fatalf("EntityIDs = %v, want [demo:robot]", ids)
-	}
-	if cn, ok := Active().EntityName("demo", "robot"); !ok || cn != "演示机器人" {
-		t.Fatalf("EntityName = %q,%v", cn, ok)
-	}
-	if img := Active().EntityTexture("demo", "robot"); img == nil || img.Bounds().Dx() != 16 {
-		t.Fatalf("mod entity texture = %v", img)
-	}
-	if Active().EntityTexture("demo", "missing") != nil {
-		t.Fatal("missing mod entity texture resolved")
+	cn, cnOK := Active().EntityName("demo", "robot")
+	img := Active().EntityTexture("demo", "robot")
+	if ids := Active().EntityIDs(); len(ids) != 1 || ids[0] != "demo:robot" || !cnOK || cn != "演示机器人" || img == nil || img.Bounds().Dx() != 16 || Active().EntityTexture("demo", "missing") != nil {
+		t.Fatalf("mod entity catalog wrong: ids=%v cn=%q,%v img=%v", ids, cn, cnOK, img)
 	}
 	Reset()
 	if _, ok := Active().BlockName("demo", "core"); ok {

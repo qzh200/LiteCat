@@ -43,8 +43,7 @@ func TestExampleFiles(t *testing.T) {
 		counts[sourceFormat]++
 		native := enc(t, doc, sourceFormat)
 		nativeBack := dec(t, native.Data, sourceFormat)
-		must(t, len(nativeBack.Regions) == len(doc.Regions), "%s: native regions = %d, want %d", name, len(nativeBack.Regions), len(doc.Regions))
-		must(t, nativeBack.EntityCount() == doc.EntityCount(), "%s: native entities = %d, want %d", name, nativeBack.EntityCount(), doc.EntityCount())
+		must(t, nativeBack.EntityCount() == doc.EntityCount() && len(nativeBack.Regions) == len(doc.Regions), "%s: native entities/regions = %d/%d, want %d/%d", name, nativeBack.EntityCount(), len(nativeBack.Regions), doc.EntityCount(), len(doc.Regions))
 		for ri := range doc.Regions {
 			want, got := doc.Regions[ri], nativeBack.Regions[ri]
 			must(t, got.Origin == want.Origin && got.Size == want.Size && got.Volume() == want.Volume(), "%s: region %d geometry wrong", name, ri)
@@ -64,8 +63,7 @@ func TestExampleFiles(t *testing.T) {
 			}
 			res := enc(t, doc, target)
 			back := dec(t, res.Data, target)
-			must(t, back.NonAirCount() == doc.NonAirCount(), "%s -> %s: non-air = %d, want %d", name, target, back.NonAirCount(), doc.NonAirCount())
-			must(t, back.EntityCount() == doc.EntityCount(), "%s -> %s: entities = %d, want %d", name, target, back.EntityCount(), doc.EntityCount())
+			must(t, back.NonAirCount() == doc.NonAirCount() && back.EntityCount() == doc.EntityCount(), "%s -> %s: non-air/entities = %d/%d, want %d/%d", name, target, back.NonAirCount(), back.EntityCount(), doc.NonAirCount(), doc.EntityCount())
 			compareExampleCells(t, name, sourceFormat, target, doc, back, target != model.FormatSchematic && sourceFormat != model.FormatSchematic)
 		}
 	}

@@ -53,7 +53,7 @@ func TestPaletteUsesRuntimeVersionAndModsGroupedByID(t *testing.T) {
 	}
 	blocks := st.refreshPalette()
 	seen := map[string]int{}
-	byID := map[string]paletteBlock{}
+	byID := map[string]paletteItem{}
 	for _, b := range blocks {
 		seen[b.ID]++
 		byID[b.ID] = b

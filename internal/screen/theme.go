@@ -18,6 +18,14 @@ import (
 var blockIconCache = map[*render.Texture]*ui.Bitmap{}
 var entityIconCache = map[string]*ui.Bitmap{}
 
+func swatchBox(c *ui.Context, tk *theme.Tokens, bm *ui.Bitmap, size float32) ui.Element {
+	box := ui.Box(c).Size(size, size).Shrink(0).Radius(4).Clip().Background(subtleFill(tk))
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		p.Image(bm, r, ui.FillBox)
+		p.Stroke(r, tk.BorderSecondary, 4, 1)
+	})
+	return box
+}
 func entitySwatch(c *ui.Context, tk *theme.Tokens, id string, size float32) ui.Element {
 	img := modres.EntityIcon(id)
 	if img == nil {
@@ -25,15 +33,22 @@ func entitySwatch(c *ui.Context, tk *theme.Tokens, id string, size float32) ui.E
 		ph.Children(func() { ui.Icon(c, lucide.Ghost()).FontSize(size * 0.72).TextColor(tk.TextTertiary) })
 		return ph
 	}
-	key := uint64String(modres.Generation()) + ":" + uint64String(modres.VanillaGeneration()) + ":" + id
+	key := strconv.FormatUint(modres.Generation(), 10) + ":" + strconv.FormatUint(modres.VanillaGeneration(), 10) + ":" + id
 	bm := entityIconCache[key]
 	when(bm == nil, func() { bm = ui.NewBitmap(img); entityIconCache[key] = bm })
-	box := ui.Box(c).Size(size, size).Shrink(0).Radius(4).Clip().Background(subtleFill(tk))
-	box.Draw(func(p *ui.Painter, r ui.Rect) {
-		p.Image(bm, r, ui.FillBox)
-		p.Stroke(r, tk.BorderSecondary, 4, 1)
+	return swatchBox(c, tk, bm, size)
+}
+func selectRow(c *ui.Context, tk *theme.Tokens, label, key string, selected bool) ui.Element {
+	btn := ui.ButtonBase(c).Label(label).Key(key).Row().AlignSelf(ui.Stretch).Gap(8).Padding(5, 7).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	when(selected, func() { btn.Background(brandSoft(tk)).Border(1, brandColor(tk).Alpha(0.55)) })
+	when(!selected && btn.Hovered(), func() { btn.Background(subtleFill(tk)) })
+	return btn
+}
+func rowLabels(c *ui.Context, tk *theme.Tokens, title, sub string) {
+	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(0).Children(func() {
+		ui.Text(c, truncateRunes(title, 22)).FontSize(12.5).FontWeight(550).TextColor(tk.Text).SingleLine()
+		ui.Text(c, truncateRunes(sub, 28)).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
 	})
-	return box
 }
 
 func actionButton(c *ui.Context, svg *ui.SVG, props action.ActionIconProps, disabled bool, onClick func()) {
@@ -48,12 +63,7 @@ func textureSwatch(c *ui.Context, tk *theme.Tokens, st model.BlockState, size fl
 	tex := render.TextureForIcon(st)
 	bm := blockIconCache[tex]
 	when(bm == nil, func() { bm = ui.NewBitmap(tex.Image()); blockIconCache[tex] = bm })
-	box := ui.Box(c).Size(size, size).Shrink(0).Radius(4).Clip()
-	box.Draw(func(p *ui.Painter, r ui.Rect) {
-		p.Image(bm, r, ui.FillBox)
-		p.Stroke(r, tk.BorderSecondary, 4, 1)
-	})
-	return box
+	return swatchBox(c, tk, bm, size)
 }
 func blockLabel(st model.BlockState) string {
 	return choose(st.IsAir() || st.Name == "", "空气", mcnames.BlockName(st))
@@ -131,10 +141,6 @@ func stateProps(st model.BlockState, sep string) string {
 		parts[i] = k + "=" + st.Props[k]
 	}
 	return strings.Join(parts, sep)
-}
-func shortState(st model.BlockState) string {
-	base := choose(st.Name != "", strings.TrimPrefix(st.Name, "minecraft:"), "unknown")
-	return base + choose(len(st.Props) == 0, "", "["+stateProps(st, ",")+"]")
 }
 func propsText(st model.BlockState) string {
 	return choose(len(st.Props) == 0, "", stateProps(st, ", "))

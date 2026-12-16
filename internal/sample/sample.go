@@ -32,14 +32,3 @@ const houseOps = "0 11 0 0 0 11 grass_block ; 0 11 0 0 0 0 stone_bricks ; 1 10 1
 	"9 11 1 1 0 0 stone_bricks ; 10 10 1 3 5 5 oak_log[axis=y] ; 9 11 4 4 4 6 oak_leaves[persistent=true] ; 9 11 3 3 4 6 oak_leaves[persistent=true] ; 10 10 5 5 5 5 oak_leaves[persistent=true] ; 9 9 4 4 5 5 oak_leaves[persistent=true] ; 11 11 4 4 5 5 oak_leaves[persistent=true] ; 11 11 1 1 8 9 red_wool ;" +
 	"11 11 2 2 8 9 white_wool ;" +
 	"2 2 2 2 9 9 oak_fence ; 2 2 3 3 9 9 glowstone ; 5 5 7 7 5 5 gold_block ; 6 6 7 7 6 6 gold_block ;"
-
-func BuildColoredCube() *model.Document {
-	doc := model.NewDocument(model.FormatLitematic)
-	r := model.EmptyRegion("cube", model.Vec3{}, model.Vec3{X: 3, Y: 3, Z: 3})
-	pidx := r.Intern(model.BlockState{Name: "minecraft:stone"})
-	for i := range r.Blocks {
-		r.Blocks[i] = pidx
-	}
-	doc.AddRegion(r)
-	return doc
-}

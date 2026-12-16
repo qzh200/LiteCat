@@ -9,8 +9,10 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -153,17 +155,9 @@ func (s *Store) BlockIDs() []string {
 	if s == nil {
 		return nil
 	}
-	ids := make([]string, 0, len(s.states))
-	for id := range s.states {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
+	return slices.Sorted(maps.Keys(s.states))
 }
 
-// EntityIDs returns every entity id described by this store's language files
-// ("entity.<ns>.<path>"). Vanilla clients ship entity names in lang/en_us.json,
-// so official versions and mod jars/folders can both contribute entities.
 func (s *Store) EntityIDs() []string {
 	if s == nil {
 		return nil
@@ -173,132 +167,83 @@ func (s *Store) EntityIDs() []string {
 		prefix := "entity." + ns + "."
 		for _, m := range locales {
 			for key := range m {
-				rest, ok := strings.CutPrefix(key, prefix)
-				if !ok || rest == "" || strings.ContainsRune(rest, '.') {
-					continue
+				if rest, ok := strings.CutPrefix(key, prefix); ok && rest != "" && !strings.ContainsRune(rest, '.') {
+					seen[ns+":"+strings.ToLower(rest)] = struct{}{}
 				}
-				seen[ns+":"+strings.ToLower(rest)] = struct{}{}
 			}
 		}
 	}
-	ids := make([]string, 0, len(seen))
-	for id := range seen {
-		ids = append(ids, id)
+	return slices.Sorted(maps.Keys(seen))
+}
+
+var entityTextureAliases = func() map[string]string {
+	m := map[string]string{}
+	for _, pair := range strings.Fields("armor_stand=armorstand/wood boat=boat/oak chest_boat=chest_boat/oak player=player/wide/steve chest_minecart=chest/normal command_block_minecart=minecart furnace_minecart=minecart hopper_minecart=minecart spawner_minecart=minecart tnt_minecart=minecart elder_guardian=guardian_elder ender_dragon=enderdragon/dragon arrow=projectiles/arrow fishing_bobber=fishing_hook giant=zombie/zombie killer_bunny=rabbit/caerbannog llama_spit=llama/spit magma_cube=slime/magmacube mooshroom=cow/red_mooshroom polar_bear=bear/polarbear shulker_bullet=shulker/shulker skeleton_horse=horse/horse_skeleton tropical_fish=fish/tropical_a wither_skull=wither/wither zombie_horse=horse/horse_zombie") {
+		k, v, _ := strings.Cut(pair, "=")
+		m[k] = v
 	}
-	sort.Strings(ids)
-	return ids
+	return m
+}()
+
+func entityTextureScore(rel, entity string) int {
+	base := rel[strings.LastIndexByte(rel, '/')+1:]
+	switch {
+	case rel == entity:
+		return 100
+	case rel == entity+"/"+entity:
+		return 95
+	case base == entity:
+		return 90
+	case strings.HasPrefix(base, entity+"_"):
+		return 70 - len(base)
+	case strings.HasPrefix(rel, entity+"/"):
+		return 60 - len(rel)
+	}
+	return 0
 }
 
-var entityTextureAliases = map[string]string{
-	"armor_stand":            "armorstand/wood",
-	"arrow":                  "projectiles/arrow",
-	"boat":                   "boat/oak",
-	"chest_boat":             "chest_boat/oak",
-	"chest_minecart":         "chest/normal",
-	"command_block_minecart": "minecart",
-	"elder_guardian":         "guardian_elder",
-	"ender_dragon":           "enderdragon/dragon",
-	"fishing_bobber":         "fishing_hook",
-	"furnace_minecart":       "minecart",
-	"giant":                  "zombie/zombie",
-	"hopper_minecart":        "minecart",
-	"killer_bunny":           "rabbit/caerbannog",
-	"llama_spit":             "llama/spit",
-	"magma_cube":             "slime/magmacube",
-	"mooshroom":              "cow/red_mooshroom",
-	"player":                 "player/wide/steve",
-	"polar_bear":             "bear/polarbear",
-	"shulker_bullet":         "shulker/shulker",
-	"skeleton_horse":         "horse/horse_skeleton",
-	"spawner_minecart":       "minecart",
-	"tnt_minecart":           "minecart",
-	"tropical_fish":          "fish/tropical_a",
-	"wither_skull":           "wither/wither",
-	"zombie_horse":           "horse/horse_zombie",
-}
-
-// EntityTexture resolves a representative entity texture from this store.
-// Official assets and mod jars/folders both store entity textures under
-// textures/entity/, so exact, folder and alias matches cover both sources.
 func (s *Store) EntityTexture(ns, entity string) image.Image {
-	if s == nil || entity == "" {
-		return nil
-	}
 	if strings.ContainsRune(entity, ':') {
 		ns, entity = splitRef(entity)
-	}
-	if ns == "" {
+	} else if ns == "" {
 		ns = "minecraft"
 	}
 	entity = strings.ToLower(strings.TrimSpace(entity))
-	if entity == "" {
+	if s == nil || entity == "" {
 		return nil
 	}
-	cacheKey := ns + ":" + entity
-	if v, ok := s.entityTex.Load(cacheKey); ok {
-		ref := v.(string)
-		if ref == "" {
-			return nil
-		}
+	key := ns + ":" + entity
+	if v, ok := s.entityTex.Load(key); ok {
+		ref, _ := v.(string)
 		return s.Texture(ref)
 	}
-	best := s.resolveEntityTexture(ns, entity)
-	s.entityTex.Store(cacheKey, best)
-	if best == "" {
-		return nil
+	prefix := ns + ":entity/"
+	best := ""
+	if alias, ok := entityTextureAliases[entity]; ok {
+		if _, ok := s.textures[prefix+alias]; ok {
+			best = prefix + alias
+		}
 	}
+	if best == "" {
+		bestScore := 0
+		for k := range s.textures {
+			if strings.HasPrefix(k, prefix) {
+				if score := entityTextureScore(k[len(prefix):], entity); score > bestScore || score == bestScore && score > 0 && k < best {
+					best, bestScore = k, score
+				}
+			}
+		}
+	}
+	s.entityTex.Store(key, best)
 	return s.Texture(best)
 }
 
-func (s *Store) resolveEntityTexture(ns, entity string) string {
-	prefix := ns + ":entity/"
-	if alias, ok := entityTextureAliases[entity]; ok {
-		if _, exists := s.textures[prefix+alias]; exists {
-			return prefix + alias
-		}
-	}
-	best, bestScore := "", 0
-	for key := range s.textures {
-		if !strings.HasPrefix(key, prefix) {
-			continue
-		}
-		rel := strings.TrimPrefix(key, prefix)
-		base := rel
-		if i := strings.LastIndexByte(rel, '/'); i >= 0 {
-			base = rel[i+1:]
-		}
-		score := 0
-		switch {
-		case rel == entity:
-			score = 100
-		case rel == entity+"/"+entity:
-			score = 95
-		case base == entity:
-			score = 90
-		case strings.HasPrefix(base, entity+"_"):
-			score = 70 - len(base)
-		case strings.HasPrefix(rel, entity+"/"):
-			score = 60 - len(rel)
-		}
-		if score > bestScore || (score == bestScore && score > 0 && key < best) {
-			best, bestScore = key, score
-		}
-	}
-	return best
-}
-
-// EntityIcon resolves the default texture for an entity id, preferring the
-// active official version for minecraft:* entities and loaded mods otherwise.
 func EntityIcon(id string) image.Image {
 	ns, path := splitRef(id)
-	st := Active()
 	if ns == "minecraft" {
-		st = VanillaStore()
+		return VanillaStore().EntityTexture(ns, path)
 	}
-	if st == nil {
-		return nil
-	}
-	return st.EntityTexture(ns, path)
+	return Active().EntityTexture(ns, path)
 }
 func propsFromCond(cond string) map[string]string {
 	var out map[string]string
@@ -691,29 +636,23 @@ func (s *Store) BlockNameLocale(ns, block string, locales ...string) (string, bo
 	return s.langText(ns, locales, "block."+ns+"."+block, "block."+block, "item."+ns+"."+block)
 }
 
-// EntityName resolves an entity display name (zh_cn, zh_tw, en_us, then other
-// loaded locales).
 func (s *Store) EntityName(ns, entity string) (string, bool) {
 	if s == nil || ns == "" || entity == "" {
 		return "", false
 	}
-	locales := []string{"zh_cn", "zh_tw", "en_us"}
 	if strings.ContainsRune(entity, ':') {
 		ns, entity = splitRef(entity)
 	}
-	byLoc := s.langs[ns]
-	for loc := range byLoc {
+	locales := []string{"zh_cn", "zh_tw", "en_us"}
+	for loc := range s.langs[ns] {
 		if loc != "zh_cn" && loc != "zh_tw" && loc != "en_us" {
 			locales = append(locales, loc)
 		}
 	}
 	sort.Strings(locales[3:])
-	return s.EntityNameLocale(ns, entity, locales...)
+	return s.langText(ns, locales, "entity."+ns+"."+entity, "entity."+entity)
 }
 func (s *Store) EntityNameLocale(ns, entity string, locales ...string) (string, bool) {
-	if s == nil || ns == "" || entity == "" || len(locales) == 0 {
-		return "", false
-	}
 	if strings.ContainsRune(entity, ':') {
 		ns, entity = splitRef(entity)
 	}

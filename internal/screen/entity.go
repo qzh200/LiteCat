@@ -17,9 +17,7 @@ import (
 	"litecat/internal/render"
 )
 
-type EntityRef struct {
-	Region, Index int
-}
+type EntityRef struct{ Region, Index int }
 
 type entityItem struct {
 	Region, Index int
@@ -29,50 +27,39 @@ type entityItem struct {
 
 func entityLabel(id string) string { return mcnames.EntityNameByID(id) }
 
-func (s *State) docEntities() []entityItem {
-	if !s.hasDoc() {
-		return nil
-	}
-	out := make([]entityItem, 0, s.App.Doc.EntityCount())
-	for ri, r := range s.App.Doc.Regions {
-		for ei, e := range r.Entities {
-			if e == nil {
-				continue
-			}
-			out = append(out, entityItem{
-				Region: ri, Index: ei, Entity: e,
-				World: [3]float64{float64(r.Origin.X) + e.Pos[0], float64(r.Origin.Y) + e.Pos[1], float64(r.Origin.Z) + e.Pos[2]},
-			})
-		}
-	}
-	return out
-}
-
-func (s *State) selectedEntity() (entityItem, bool) {
-	if !s.hasDoc() || s.SelectedEntity == nil {
-		return entityItem{}, false
-	}
-	ri := s.SelectedEntity.Region
-	if ri < 0 || ri >= len(s.App.Doc.Regions) {
+func (s *State) entityAt(ri, ei int) (entityItem, bool) {
+	if !s.hasDoc() || ri < 0 || ri >= len(s.App.Doc.Regions) {
 		return entityItem{}, false
 	}
 	r := s.App.Doc.Regions[ri]
-	ei := s.SelectedEntity.Index
 	if ei < 0 || ei >= len(r.Entities) || r.Entities[ei] == nil {
 		return entityItem{}, false
 	}
 	e := r.Entities[ei]
-	return entityItem{
-		Region: ri, Index: ei, Entity: e,
-		World: [3]float64{float64(r.Origin.X) + e.Pos[0], float64(r.Origin.Y) + e.Pos[1], float64(r.Origin.Z) + e.Pos[2]},
-	}, true
+	return entityItem{Region: ri, Index: ei, Entity: e, World: [3]float64{
+		float64(r.Origin.X) + e.Pos[0], float64(r.Origin.Y) + e.Pos[1], float64(r.Origin.Z) + e.Pos[2],
+	}}, true
+}
+
+func (s *State) selectedEntity() (entityItem, bool) {
+	if s.SelectedEntity == nil {
+		return entityItem{}, false
+	}
+	return s.entityAt(s.SelectedEntity.Region, s.SelectedEntity.Index)
 }
 
 func (s *State) entityCard(c *ui.Context, tk *theme.Tokens) {
 	if !s.hasDoc() {
 		return
 	}
-	items := s.docEntities()
+	var items []entityItem
+	for ri := range s.App.Doc.Regions {
+		for ei := range s.App.Doc.Regions[ri].Entities {
+			if it, ok := s.entityAt(ri, ei); ok {
+				items = append(items, it)
+			}
+		}
+	}
 	card(c, tk, "实体", lucide.Ghost(), func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 			pill(c, fmt.Sprintf("%d 个", len(items)), subtleFill(tk), tk.TextTertiary)
@@ -100,29 +87,21 @@ func (s *State) entityCard(c *ui.Context, tk *theme.Tokens) {
 						s.invalidateScene()
 						s.LastAction = "已删除实体 " + entityLabel(sel.Entity.ID)
 					}
-					s.needsFrame = true
 				})
 			})
 		}
 		const maxRows = 30
-		rows := items[:min(len(items), maxRows)]
 		ui.Column(c).Gap(2).Children(func() {
-			for _, item := range rows {
-				selected := s.SelectedEntity != nil && s.SelectedEntity.Region == item.Region && s.SelectedEntity.Index == item.Index
-				name := entityLabel(item.Entity.ID)
-				coord := fmt.Sprintf("(%.1f, %.1f, %.1f)", item.World[0], item.World[1], item.World[2])
-				btn := ui.ButtonBase(c).Label(item.Entity.ID).Key(fmt.Sprintf("entity-%d-%d", item.Region, item.Index)).Row().AlignSelf(ui.Stretch).Gap(8).Padding(5, 7).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-				when(selected, func() { btn.Background(brandSoft(tk)).Border(1, brandColor(tk).Alpha(0.55)) })
-				when(!selected && btn.Hovered(), func() { btn.Background(subtleFill(tk)) })
+			for _, it := range items[:min(len(items), maxRows)] {
+				selected := s.SelectedEntity != nil && s.SelectedEntity.Region == it.Region && s.SelectedEntity.Index == it.Index
+				name := entityLabel(it.Entity.ID)
+				btn := selectRow(c, tk, it.Entity.ID, fmt.Sprintf("entity-%d-%d", it.Region, it.Index), selected)
 				btn.Children(func() {
-					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(0).Children(func() {
-						ui.Text(c, truncateRunes(name, 22)).FontSize(12.5).FontWeight(550).TextColor(tk.Text).SingleLine()
-						ui.Text(c, truncateRunes(item.Entity.ID, 30)).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
-					})
-					ui.Text(c, coord).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine().Shrink(0)
+					rowLabels(c, tk, name, it.Entity.ID)
+					ui.Text(c, fmt.Sprintf("(%.1f, %.1f, %.1f)", it.World[0], it.World[1], it.World[2])).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine().Shrink(0)
 				})
 				when(btn.Clicked(), func() {
-					s.SelectedEntity = &EntityRef{Region: item.Region, Index: item.Index}
+					s.SelectedEntity = &EntityRef{Region: it.Region, Index: it.Index}
 					s.LastAction = "已选中实体 " + name
 					s.needsFrame = true
 				})
@@ -139,55 +118,41 @@ func (s *State) openEntityEditor() {
 	if !ok {
 		return
 	}
-	e := sel.Entity
-	s.entityEditID = e.ID
-	s.entityEditX = formatCoord(sel.World[0])
-	s.entityEditY = formatCoord(sel.World[1])
-	s.entityEditZ = formatCoord(sel.World[2])
-	s.entityEditYaw = formatCoord(float64(e.Rotation[0]))
-	s.entityEditPitch = formatCoord(float64(e.Rotation[1]))
-	s.entityEditErr = ""
-	s.EntityEditOpen = true
-	s.needsFrame = true
+	s.entityEditID = sel.Entity.ID
+	for i, v := range [5]float64{sel.World[0], sel.World[1], sel.World[2], float64(sel.Entity.Rotation[0]), float64(sel.Entity.Rotation[1])} {
+		s.entityEditNums[i] = strconv.FormatFloat(v, 'g', -1, 64)
+	}
+	s.entityEditErr, s.EntityEditOpen, s.needsFrame = "", true, true
 }
 
 func (s *State) applyEntityEditor() {
+	fail := func(msg string) { s.entityEditErr, s.needsFrame = msg, true }
 	sel, ok := s.selectedEntity()
 	if !ok {
-		s.EntityEditOpen, s.entityEditErr = false, ""
-		s.needsFrame = true
+		s.EntityEditOpen, s.needsFrame = false, true
 		return
 	}
 	id := model.CanonicalEntityID(s.entityEditID)
 	if id == "" || strings.ContainsAny(id, " \t\r\n") {
-		s.entityEditErr = "实体 ID 不能为空或包含空白"
-		s.needsFrame = true
+		fail("实体 ID 不能为空或包含空白")
 		return
 	}
-	x, errX := parseCoord(s.entityEditX)
-	y, errY := parseCoord(s.entityEditY)
-	z, errZ := parseCoord(s.entityEditZ)
-	yaw32, errYaw := parseCoord(s.entityEditYaw)
-	pitch32, errPitch := parseCoord(s.entityEditPitch)
-	if errX != nil || errY != nil || errZ != nil {
-		s.entityEditErr = "坐标必须是有效数字"
-		s.needsFrame = true
-		return
+	var n [5]float64
+	for i, raw := range s.entityEditNums {
+		v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			fail(choose(i < 3, "坐标必须是有效数字", "朝向必须是有效数字"))
+			return
+		}
+		n[i] = v
 	}
-	if errYaw != nil || errPitch != nil {
-		s.entityEditErr = "朝向必须是有效数字"
-		s.needsFrame = true
-		return
-	}
-	if !s.App.UpdateEntity(sel.Region, sel.Index, id, [3]float64{x, y, z}, float32(yaw32), float32(pitch32)) {
-		s.entityEditErr = "更新实体失败"
-		s.needsFrame = true
+	if !s.App.UpdateEntity(sel.Region, sel.Index, id, [3]float64{n[0], n[1], n[2]}, float32(n[3]), float32(n[4])) {
+		fail("更新实体失败")
 		return
 	}
 	s.EntityEditOpen, s.entityEditErr = false, ""
 	s.invalidateScene()
 	s.LastAction = "已更新实体信息"
-	s.needsFrame = true
 }
 
 func (s *State) entityEditorModal(c *ui.Context, tk *theme.Tokens) {
@@ -198,15 +163,14 @@ func (s *State) entityEditorModal(c *ui.Context, tk *theme.Tokens) {
 		ui.Column(c).Gap(10).Children(func() {
 			ui.Text(c, "修改实体 ID、世界坐标与朝向，应用后可撤销。").FontSize(12.5).TextColor(tk.TextSecondary)
 			field.Input(c, &s.entityEditID, field.InputProps{Size: theme.Small, Placeholder: "minecraft:pig"}).Label("实体 ID")
-			ui.Row(c).Gap(6).AlignItems(ui.End).Children(func() {
-				field.Input(c, &s.entityEditX, field.InputProps{Size: theme.Small, Variant: field.InputFilled}).Label("X").Grow(1).Basis(0)
-				field.Input(c, &s.entityEditY, field.InputProps{Size: theme.Small, Variant: field.InputFilled}).Label("Y").Grow(1).Basis(0)
-				field.Input(c, &s.entityEditZ, field.InputProps{Size: theme.Small, Variant: field.InputFilled}).Label("Z").Grow(1).Basis(0)
-			})
-			ui.Row(c).Gap(6).AlignItems(ui.End).Children(func() {
-				field.Input(c, &s.entityEditYaw, field.InputProps{Size: theme.Small, Variant: field.InputFilled}).Label("Yaw").Grow(1).Basis(0)
-				field.Input(c, &s.entityEditPitch, field.InputProps{Size: theme.Small, Variant: field.InputFilled}).Label("Pitch").Grow(1).Basis(0)
-			})
+			labels := [5]string{"X", "Y", "Z", "Yaw", "Pitch"}
+			for _, row := range [][]int{{0, 1, 2}, {3, 4}} {
+				ui.Row(c).Gap(6).AlignItems(ui.End).Children(func() {
+					for _, i := range row {
+						field.Input(c, &s.entityEditNums[i], field.InputProps{Size: theme.Small, Variant: field.InputFilled}).Label(labels[i]).Grow(1).Basis(0)
+					}
+				})
+			}
 			if s.entityEditErr != "" {
 				ui.Text(c, s.entityEditErr).FontSize(12).TextColor(tk.Error)
 			}
@@ -214,26 +178,6 @@ func (s *State) entityEditorModal(c *ui.Context, tk *theme.Tokens) {
 	})
 	if ok {
 		s.applyEntityEditor()
-	}
-}
-
-func formatCoord(v float64) string { return strconv.FormatFloat(v, 'g', -1, 64) }
-
-func parseCoord(text string) (float64, error) {
-	v, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0, fmt.Errorf("invalid number")
-	}
-	return v, nil
-}
-
-func entityBoxEdges(pos [3]float64) [12][2][3]float64 {
-	x0, y0, z0 := pos[0]-0.35, pos[1], pos[2]-0.35
-	x1, y1, z1 := pos[0]+0.35, pos[1]+1.8, pos[2]+0.35
-	return [12][2][3]float64{
-		{{x0, y0, z0}, {x1, y0, z0}}, {{x1, y0, z0}, {x1, y0, z1}}, {{x1, y0, z1}, {x0, y0, z1}}, {{x0, y0, z1}, {x0, y0, z0}},
-		{{x0, y1, z0}, {x1, y1, z0}}, {{x1, y1, z0}, {x1, y1, z1}}, {{x1, y1, z1}, {x0, y1, z1}}, {{x0, y1, z1}, {x0, y1, z0}},
-		{{x0, y0, z0}, {x0, y1, z0}}, {{x1, y0, z0}, {x1, y1, z0}}, {{x1, y0, z1}, {x1, y1, z1}}, {{x0, y0, z1}, {x0, y1, z1}},
 	}
 }
 
@@ -260,9 +204,13 @@ func (s *State) drawEntityMarkers(p *ui.Painter, r ui.Rect, proj render.Projecti
 		p.Fill(ui.Rect{X: x - 4.5, Y: y - 4.5, W: 9, H: 9}, ui.RGBA(0, 0, 0, 0.45), 4.5)
 		p.Fill(ui.Rect{X: x - 3, Y: y - 3, W: 6, H: 6}, col, 3)
 		if selected {
-			for _, edge := range entityBoxEdges(e.Pos) {
-				ax, ay := proj.ProjectDIP(edge[0][0], edge[0][1], edge[0][2])
-				bx, by := proj.ProjectDIP(edge[1][0], edge[1][1], edge[1][2])
+			x0, y0, z0 := e.Pos[0]-0.35, e.Pos[1], e.Pos[2]-0.35
+			x1, y1, z1 := e.Pos[0]+0.35, e.Pos[1]+1.8, e.Pos[2]+0.35
+			corners := [8][3]float64{{x0, y0, z0}, {x1, y0, z0}, {x1, y0, z1}, {x0, y0, z1}, {x0, y1, z0}, {x1, y1, z0}, {x1, y1, z1}, {x0, y1, z1}}
+			for _, pair := range [][2]int{{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6}, {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}} {
+				a, b := corners[pair[0]], corners[pair[1]]
+				ax, ay := proj.ProjectDIP(a[0], a[1], a[2])
+				bx, by := proj.ProjectDIP(b[0], b[1], b[2])
 				p.StrokePolyline([][2]float32{{r.X + float32(ax), r.Y + float32(ay)}, {r.X + float32(bx), r.Y + float32(by)}}, 2.0, col.Alpha(0.95))
 			}
 		}

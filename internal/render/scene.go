@@ -78,13 +78,12 @@ type SceneEntity struct {
 }
 
 type Scene struct {
-	Bounds            model.Bounds
-	Voxels            []Voxel
-	TexSets           []BlockTextures
-	Shapes            []Shape
-	Truncated         bool
-	Entities          []SceneEntity
-	EntitiesTruncated bool
+	Bounds    model.Bounds
+	Voxels    []Voxel
+	TexSets   []BlockTextures
+	Shapes    []Shape
+	Truncated bool
+	Entities  []SceneEntity
 }
 
 const MaxSceneVoxels = 300_000
@@ -384,24 +383,15 @@ scan:
 				continue
 			}
 			wy := float64(r.Origin.Y) + e.Pos[1]
-			if filter.Enabled {
-				if by := int(math.Floor(wy)); by < filter.YMin || by > filter.YMax {
-					continue
-				}
+			if filter.Enabled && (int(math.Floor(wy)) < filter.YMin || int(math.Floor(wy)) > filter.YMax) {
+				continue
 			}
 			if len(scene.Entities) >= MaxSceneEntities {
-				scene.EntitiesTruncated = true
-				break
+				return scene
 			}
 			scene.Entities = append(scene.Entities, SceneEntity{
-				ID:     e.ID,
-				Pos:    [3]float64{float64(r.Origin.X) + e.Pos[0], wy, float64(r.Origin.Z) + e.Pos[2]},
-				Region: ri,
-				Index:  ei,
+				ID: e.ID, Pos: [3]float64{float64(r.Origin.X) + e.Pos[0], wy, float64(r.Origin.Z) + e.Pos[2]}, Region: ri, Index: ei,
 			})
-		}
-		if scene.EntitiesTruncated {
-			break
 		}
 	}
 	return scene

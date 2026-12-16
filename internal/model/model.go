@@ -49,14 +49,10 @@ type Entity struct {
 	Data        []byte     // canonical entity NBT compound (unnamed root)
 }
 
-// CanonicalEntityID normalizes an entity id to lowercase namespace:path.
 func CanonicalEntityID(id string) string {
 	id = strings.ToLower(strings.TrimSpace(id))
-	if id == "" {
-		return ""
-	}
-	if !strings.ContainsRune(id, ':') {
-		id = "minecraft:" + id
+	if id != "" && !strings.ContainsRune(id, ':') {
+		return "minecraft:" + id
 	}
 	return id
 }
@@ -119,9 +115,6 @@ func (b BlockState) Clone() BlockState {
 		out.Legacy = &l
 	}
 	return out
-}
-func (b BlockState) WithLegacy(id uint16, meta uint8) BlockState {
-	return BlockState{Name: b.Name, Props: maps.Clone(b.Props), Legacy: &Legacy{ID: id, Meta: meta}}
 }
 func ParseState(text string) (BlockState, error) {
 	s := strings.TrimSpace(text)
@@ -363,9 +356,6 @@ func (d *Document) Bounds() Bounds {
 }
 func (d *Document) TotalVolume() int64 { return d.Bounds().Volume() }
 func (d *Document) EntityCount() int {
-	if d == nil {
-		return 0
-	}
 	n := 0
 	for _, r := range d.Regions {
 		n += len(r.Entities)
@@ -407,13 +397,6 @@ func (d *Document) PaletteUsage() []BlockCount {
 		return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.State.String(), b.State.String()))
 	})
 	return out
-}
-func (d *Document) RegionAt(w Vec3) (*Region, int, bool) {
-	i := slices.IndexFunc(d.Regions, func(r *Region) bool { return r.ContainsWorld(w) })
-	if i >= 0 {
-		return d.Regions[i], i, true
-	}
-	return nil, -1, false
 }
 func (d *Document) AddRegion(r *Region) { d.Regions = append(d.Regions, r) }
 func (d *Document) Clone() *Document {

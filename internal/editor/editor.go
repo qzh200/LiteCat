@@ -1,8 +1,12 @@
 package editor
 
-import "fmt"
-import "litecat/internal/formats"
-import "litecat/internal/model"
+import (
+	"fmt"
+	"slices"
+
+	"litecat/internal/formats"
+	"litecat/internal/model"
+)
 
 type Tool int
 
@@ -259,8 +263,8 @@ func (a *App) AddEntity(regionIdx int, id string, worldPos [3]float64, yaw, pitc
 		return 0, false
 	}
 	e := &model.Entity{ID: id, Pos: entityLocalPos(r, worldPos), Rotation: [2]float32{yaw, pitch}, RotationSet: true}
-	idx := len(r.Entities)
 	r.Entities = append(r.Entities, e)
+	idx := len(r.Entities) - 1
 	a.push(Batch{Label: "添加实体", EntityChanges: []EntityChange{{Region: regionIdx, Index: idx, New: e.Clone()}}})
 	a.afterEdit()
 	return idx, true
@@ -271,7 +275,7 @@ func (a *App) DeleteEntity(regionIdx, index int) bool {
 		return false
 	}
 	old := r.Entities[index]
-	r.Entities = append(r.Entities[:index], r.Entities[index+1:]...)
+	r.Entities = slices.Delete(r.Entities, index, index+1)
 	a.push(Batch{Label: "删除实体", EntityChanges: []EntityChange{{Region: regionIdx, Index: index, Old: old}}})
 	a.afterEdit()
 	return true
@@ -335,41 +339,19 @@ func (a *App) applyEntityChange(ec EntityChange, inverse bool) {
 	if !ok {
 		return
 	}
-	remove := func() {
-		if ec.Index >= 0 && ec.Index < len(r.Entities) {
-			r.Entities = append(r.Entities[:ec.Index], r.Entities[ec.Index+1:]...)
-		}
-	}
-	insert := func(e *model.Entity) {
-		idx := ec.Index
-		if idx < 0 || idx > len(r.Entities) {
-			idx = len(r.Entities)
-		}
-		r.Entities = append(r.Entities, nil)
-		copy(r.Entities[idx+1:], r.Entities[idx:])
-		r.Entities[idx] = e.Clone()
+	add := ec.Old == nil && !inverse || ec.New == nil && inverse
+	del := ec.New == nil && !inverse || ec.Old == nil && inverse
+	e := ec.New
+	if inverse {
+		e = ec.Old
 	}
 	switch {
-	case ec.Old == nil:
-		if inverse {
-			remove()
-		} else {
-			insert(ec.New)
-		}
-	case ec.New == nil:
-		if inverse {
-			insert(ec.Old)
-		} else {
-			remove()
-		}
-	default:
-		if ec.Index >= 0 && ec.Index < len(r.Entities) {
-			if inverse {
-				r.Entities[ec.Index] = ec.Old.Clone()
-			} else {
-				r.Entities[ec.Index] = ec.New.Clone()
-			}
-		}
+	case add:
+		r.Entities = slices.Insert(r.Entities, min(max(ec.Index, 0), len(r.Entities)), e.Clone())
+	case del && ec.Index >= 0 && ec.Index < len(r.Entities):
+		r.Entities = slices.Delete(r.Entities, ec.Index, ec.Index+1)
+	case !del && ec.Index >= 0 && ec.Index < len(r.Entities):
+		r.Entities[ec.Index] = e.Clone()
 	}
 }
 func (a *App) move(from, to *[]Batch, inverse bool) bool {
@@ -387,4 +369,3 @@ func (a *App) move(from, to *[]Batch, inverse bool) bool {
 func (a *App) Undo() bool     { return a.move(&a.undo, &a.redo, true) }
 func (a *App) Redo() bool     { return a.move(&a.redo, &a.undo, false) }
 func (a *App) UndoDepth() int { return len(a.undo) }
-func (a *App) RedoDepth() int { return len(a.redo) }

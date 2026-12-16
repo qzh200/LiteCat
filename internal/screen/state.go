@@ -69,11 +69,10 @@ type State struct {
 	ExportFormat                                                                        model.Format
 	BlockEditOpen                                                                       bool
 	SelectedEntity                                                                      *EntityRef
-	ActiveEntity                                                                        string
-	paletteTab, EntityQuery                                                             string
+	ActiveEntity, paletteTab, EntityQuery                                               string
 	EntityEditOpen                                                                      bool
-	entityEditID, entityEditX, entityEditY, entityEditZ                                 string
-	entityEditYaw, entityEditPitch, entityEditErr                                       string
+	entityEditID, entityEditErr                                                         string
+	entityEditNums                                                                      [5]string
 	blockEditName, blockEditNewKey, blockEditNewValue, blockEditErr                     string
 	blockEditProps                                                                      []*blockEditProp
 	scene                                                                               *render.Scene
@@ -97,10 +96,8 @@ type State struct {
 	versionPick, versionSource, versionStatus                                           string
 	versionBusy, versionFetching, versionMenuOpen                                       bool
 	versionEvents                                                                       chan versionEvent
-	paletteBlocks                                                                       []paletteBlock
+	paletteItems                                                                        []paletteItem
 	paletteKey                                                                          string
-	paletteEntities                                                                     []paletteEntity
-	paletteEntityKey                                                                    string
 }
 
 func NewState(app *editor.App, store editor.Store, host Host) *State {
@@ -124,9 +121,7 @@ func (s *State) bounds() model.Bounds {
 func (s *State) syncAfterLoad() {
 	s.Camera, s.orbitCamera, s.spectatorSpeed, s.lastSpectator, s.spectatorFocusPending, s.spectatorLockPending, s.pointerLocked, s.pointerSeen, s.LayerMode, s.Query, s.Hover, s.dragActive, s.dragMode, s.scene, s.signLayouts, s.frameValid, s.sceneDirty, s.needsFrame, s.LastAction, s.Layer = render.DefaultCamera(), render.DefaultCamera(), 0, time.Time{}, false, false, false, false, LayerAll, "", nil, false, dragNone, nil, nil, false, true, true, "", 0
 	s.BlockEditOpen, s.blockEditName, s.blockEditNewKey, s.blockEditNewValue, s.blockEditErr, s.blockEditProps = false, "", "", "", "", nil
-	s.SelectedEntity = nil
-	s.EntityEditOpen, s.entityEditErr = false, ""
-	s.EntityQuery = ""
+	s.SelectedEntity, s.EntityEditOpen, s.entityEditErr, s.EntityQuery = nil, false, "", ""
 	when(s.hasDoc(), func() {
 		b := s.bounds()
 		s.Layer = choose(b.Valid, clampInt(topmostNonEmptyLayer(s.App.Doc), 0, max(b.Size().Y-1, 0)), 0)
@@ -382,17 +377,13 @@ func (s *State) applyClick(button int, x, y float32) {
 	case editor.ToolEyedropper:
 		when(s.App.PickActiveAt(hit.Region, loc.X, loc.Y, loc.Z), func() { s.eyedrop(hit) })
 	case editor.ToolPlaceEntity:
-		target := hit.World
-		if hit.Face != (model.Vec3{}) {
-			target = hit.World.Add(hit.Face)
-		}
+		target := hit.World.Add(hit.Face)
 		id := model.CanonicalEntityID(s.ActiveEntity)
 		if id == "" {
 			s.toast("无法放置实体", "请先在左侧实体列表选择要放置的实体", feedback.ToastWarning)
 			return
 		}
-		worldPos := [3]float64{float64(target.X) + 0.5, float64(target.Y), float64(target.Z) + 0.5}
-		if idx, ok := s.App.AddEntity(hit.Region, id, worldPos, 0, 0); ok {
+		if idx, ok := s.App.AddEntity(hit.Region, id, [3]float64{float64(target.X) + 0.5, float64(target.Y), float64(target.Z) + 0.5}, 0, 0); ok {
 			s.SelectedEntity = &EntityRef{Region: hit.Region, Index: idx}
 			s.App.ClearSelection()
 			s.invalidateScene()

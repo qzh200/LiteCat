@@ -47,10 +47,8 @@ func EntityNameByID(name string) string {
 		ns, path = a, b
 	}
 	if ns == "minecraft" {
-		if st := modres.VanillaStore(); st != nil {
-			if cn, ok := st.EntityNameLocale("minecraft", path, "zh_cn", "zh_tw"); ok {
-				return cn
-			}
+		if cn, ok := modres.VanillaStore().EntityNameLocale("minecraft", path, "zh_cn", "zh_tw"); ok {
+			return cn
 		}
 	} else if cn, ok := modres.Active().EntityName(ns, path); ok {
 		return cn
@@ -59,10 +57,8 @@ func EntityNameByID(name string) string {
 		return cn
 	}
 	if ns == "minecraft" {
-		if st := modres.VanillaStore(); st != nil {
-			if en, ok := st.EntityNameLocale("minecraft", path, "en_us"); ok {
-				return en
-			}
+		if en, ok := modres.VanillaStore().EntityNameLocale("minecraft", path, "en_us"); ok {
+			return en
 		}
 	}
 	return path

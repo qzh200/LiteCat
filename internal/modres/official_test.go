@@ -60,19 +60,9 @@ func TestLoadOfficialDirReadsBlocksModelsTexturesAndDefaults(t *testing.T) {
 	if fence["north"] != "true" {
 		t.Fatalf("fence DefaultProps = %v", fence)
 	}
-	entities := st.EntityIDs()
-	wantEntities := []string{"minecraft:armor_stand", "minecraft:cow", "minecraft:pig"}
-	if !reflect.DeepEqual(entities, wantEntities) {
-		t.Fatalf("EntityIDs = %v, want %v", entities, wantEntities)
-	}
-	if img := st.EntityTexture("minecraft", "pig"); img == nil || img.Bounds().Dx() != 16 {
-		t.Fatalf("pig texture = %v", img)
-	}
-	if img := st.EntityTexture("minecraft", "armor_stand"); img == nil {
-		t.Fatal("armor_stand alias texture missing")
-	}
-	if img := st.EntityTexture("minecraft", "missing"); img != nil {
-		t.Fatalf("missing entity texture = %v", img)
+	pig, armor, missing := st.EntityTexture("minecraft", "pig"), st.EntityTexture("minecraft", "armor_stand"), st.EntityTexture("minecraft", "missing")
+	if entities := st.EntityIDs(); !reflect.DeepEqual(entities, []string{"minecraft:armor_stand", "minecraft:cow", "minecraft:pig"}) || pig == nil || pig.Bounds().Dx() != 16 || armor == nil || missing != nil {
+		t.Fatalf("entity catalog wrong: ids=%v pig=%v armor=%v missing=%v", entities, pig, armor, missing)
 	}
 	if _, err := LoadOfficialDir(t.TempDir()); err == nil {
 		t.Fatal("LoadOfficialDir accepted a folder without blockstates")
