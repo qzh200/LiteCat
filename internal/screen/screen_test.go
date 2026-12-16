@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"litecat/internal/editor"
 	"litecat/internal/formats"
+	"litecat/internal/gamedata"
 	"litecat/internal/model"
 	"litecat/internal/modres"
 	"litecat/internal/render"
@@ -97,6 +98,7 @@ func newStateWithDoc(t *testing.T, doc *model.Document, path string) (*State, *u
 	}
 	host := &fakeHost{openPath: path}
 	st := NewState(editor.New(nil, ""), store, host)
+	st.UseVersionManager(gamedata.NewManager(t.TempDir()))
 	when(path != "", func() { must(t, st.OpenPath(path)) })
 	tt := ui.NewTester(View(st), testW, testH)
 	settle(tt, 300*time.Millisecond)
@@ -138,13 +140,16 @@ func TestEmptyStateAndHeaderOpenFlow(t *testing.T) {
 	_ = store.WriteFile("cube.litematic", res.Data)
 	host := &fakeHost{openPath: "cube.litematic"}
 	st := NewState(editor.New(nil, ""), store, host)
+	st.UseVersionManager(gamedata.NewManager(t.TempDir()))
 	tt := ui.NewTester(View(st), testW, testH)
 	settle(tt, 300*time.Millisecond)
 	has(t, tt, "打开一个 Minecraft 投影文件", "尚未打开文件", ".litematic", ".schem", ".schematic", ".nbt")
 	click(t, tt, "打开投影文件")
 	settle(tt, 200*time.Millisecond)
 	ok(t, st.hasDoc() && host.openCalls == 1, "doc not loaded via empty state button; calls=%d", host.openCalls)
-	has(t, tt, "2 × 2 × 2", "已打开 cube.litematic", "金块", "石头")
+	has(t, tt, "2 × 2 × 2", "已打开 cube.litematic", "方块列表")
+	func() { st.Query = "金块"; tt.Frame() }()
+	has(t, tt, "金块")
 }
 func TestOpenDiscardConfirmAndCancel(t *testing.T) {
 	st, tt, host, _ := newStateWithDoc(t, smallCubeDoc(), "cube.litematic")
@@ -159,9 +164,9 @@ func TestPaletteToolPaintSelectAndUndoRedoUI(t *testing.T) {
 	st, tt, _, _ := newStateWithDoc(t, smallCubeDoc(), "cube.litematic")
 	func() { st.Query = "金块"; tt.Frame() }()
 	has(t, tt, "金块")
-	ok(t, tt.Click("stone") != nil, "Chinese palette search did not filter out stone row")
-	func() { st.Query = ""; tt.Frame() }()
-	click(t, tt, "gold_block")
+	ok(t, tt.Click("minecraft:stone") != nil, "Chinese palette search did not filter out stone row")
+	func() { st.Query = "gold_block"; tt.Frame() }()
+	click(t, tt, "minecraft:gold_block")
 	ok(t, st.App.ActiveBlock.Name == "minecraft:gold_block" && st.LastAction == "画笔已设为 金块", "active=%v action=%q", st.App.ActiveBlock, st.LastAction)
 	has(t, tt, "金块")
 	click(t, tt, "替换")
@@ -182,11 +187,16 @@ func TestPaletteToolPaintSelectAndUndoRedoUI(t *testing.T) {
 }
 func TestPlaceEraseAndReplaceSameUI(t *testing.T) {
 	st, tt, _, _ := newStateWithDoc(t, smallCubeDoc(), "cube.litematic")
-	func() { click(t, tt, "gold_block"); click(t, tt, "放置") }()
+	func() {
+		st.Query = "gold_block"
+		tt.Frame()
+		click(t, tt, "minecraft:gold_block")
+		click(t, tt, "放置")
+	}()
 	clickWorld(t, tt, st, model.Vec3{X: 0, Y: 0, Z: 1})
 	eq(t, cellState(st, 0, 0, 1, 1).Name, "minecraft:gold_block")
 	ok(t, st.App.Selected != nil && st.App.Selected.World == (model.Vec3{X: 0, Y: 1, Z: 1}), "placed block not selected: %+v", st.App.Selected)
-	func() { click(t, tt, "stone"); click(t, tt, "替换同类") }()
+	func() { st.Query = "stone"; tt.Frame(); click(t, tt, "minecraft:stone"); click(t, tt, "替换同类") }()
 	ok(t, cellState(st, 0, 0, 1, 1).Name == "minecraft:stone" && cellState(st, 0, 0, 1, 0).Name == "minecraft:stone", "replace-same failed: %v %v", cellState(st, 0, 0, 1, 1), cellState(st, 0, 0, 1, 0))
 	click(t, tt, "删除选中方块")
 	ok(t, cellState(st, 0, 0, 1, 1).IsAir() && st.App.Selected == nil, "delete/selection failed: %v %+v", cellState(st, 0, 0, 1, 1), st.App.Selected)
@@ -272,6 +282,7 @@ func TestNoGeometryDocumentShowsWarning(t *testing.T) {
 	doc := model.NewDocument(model.FormatLitematic)
 	doc.Issues = []string{"文件中没有可用的区域"}
 	st := NewState(editor.New(doc, "empty.litematic"), editor.NewMemoryStore(), &fakeHost{})
+	st.UseVersionManager(gamedata.NewManager(t.TempDir()))
 	tt := ui.NewTester(View(st), testW, testH)
 	settle(tt, 200*time.Millisecond)
 	ok(t, st.hasDoc(), "expected loaded document with no geometry")
@@ -497,7 +508,6 @@ func TestModBlockUsesChineseNameAndReportsResources(t *testing.T) {
 	has(t, tt, "演示部件", "模组资源：1 个模组", "1 中文名")
 	func() { st.Query = "演示"; tt.Frame() }()
 	has(t, tt, "演示部件")
-	func() { st.Query = ""; tt.Frame() }()
 	click(t, tt, "demo:modwidget")
 	ok(t, st.App.ActiveBlock.Name == "demo:modwidget" && st.LastAction == "画笔已设为 演示部件" && !st.App.ActiveBlock.IsAir(), "active=%v action=%q", st.App.ActiveBlock, st.LastAction)
 }
@@ -599,6 +609,7 @@ func TestExampleFilesOpenAndRender(t *testing.T) {
 	when(len(paths) == 0, func() { t.Skip("example/ contains no supported schematic files") })
 	sort.Strings(paths)
 	st := NewState(editor.New(nil, ""), editor.OSStore{}, &fakeHost{})
+	st.UseVersionManager(gamedata.NewManager(t.TempDir()))
 	rendered := 0
 	for _, path := range paths {
 		name := filepath.Base(path)

@@ -6,6 +6,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"image"
 	"litecat/internal/editor"
+	"litecat/internal/gamedata"
 	"litecat/internal/model"
 	"litecat/internal/render"
 	"math"
@@ -83,6 +84,15 @@ type State struct {
 	scenePix                                                                            *image.RGBA
 	sceneBm                                                                             *ui.Bitmap
 	raster                                                                              render.Renderer
+	Versions                                                                            *gamedata.Manager
+	Version                                                                             string
+	versionInstalled                                                                    []string
+	versionManifest                                                                     []gamedata.VersionInfo
+	versionPick, versionSource, versionStatus                                           string
+	versionBusy, versionFetching                                                        bool
+	versionEvents                                                                       chan versionEvent
+	paletteBlocks                                                                       []paletteBlock
+	paletteKey                                                                          string
 }
 
 func NewState(app *editor.App, store editor.Store, host Host) *State {
@@ -92,6 +102,7 @@ func NewState(app *editor.App, store editor.Store, host Host) *State {
 	store = choose[editor.Store](store == nil, editor.OSStore{}, store)
 	s := &State{App: app, Store: store, Host: host, Camera: render.DefaultCamera(), ExportFormat: model.FormatLitematic}
 	s.syncAfterLoad()
+	s.UseVersionManager(gamedata.NewManager(gamedata.DefaultDir()))
 	return s
 }
 func (s *State) hasDoc() bool      { return s.App != nil && s.App.Doc != nil }

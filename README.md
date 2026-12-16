@@ -7,12 +7,13 @@
 ## 功能
 
 - **格式**：`.litematic`（v6 写出，X 最快索引、负尺寸归一化、跨 long 位流、稀疏 BlockStates）、`.schem`（v1/v2/v3 读取，v2 写出）、`.schematic`（旧版 ID/元数据映射与精确往返）、`.nbt` 结构文件；解析警告在界面中展示；损坏/截断输入报错。
-- **3D 视口**：内置 1112 张官方方块贴图（`internal/assets/mctex`）与 1005 个官方 blockstates + 2016 个模型 JSON（`internal/assets/mcmodels`，均 `go:embed`，不访问外部 Minecraft 安装）；按 blockstate/model JSON 解析几何、UV、旋转、`tintindex` 与透明；草/树叶/水染色、动画首帧、镂空裁剪、方向明暗与角落 AO、隐藏面剔除；左上工具栏含俯视/重置/视角/旁观模式。
+- **MC 版本资源**：运行时可在左下角方块列表中选择 Minecraft 版本，从 bangbang93 镜像源或 Mojang 官方源下载该版本客户端中的 blockstates、方块模型、方块/实体贴图与语言文件，解压到 `versions/<版本号>/assets/minecraft` 并从该文件夹读取官方方块；默认先走镜像源，失败自动切换官方源；离线或未下载版本时退回内置的 1112 张官方方块贴图（`internal/assets/mctex`）与 1005 个 blockstates + 2016 个模型 JSON（`internal/assets/mcmodels`，均 `go:embed`）。
+- **3D 视口**：按当前版本的 blockstate/model JSON 解析几何、UV、旋转、`tintindex` 与透明；草/树叶/水染色、动画首帧、镂空裁剪、方向明暗与角落 AO、隐藏面剔除；左上工具栏含俯视/重置/视角/旁观模式。
 - **旁观模式**（`V`）：透视自由飞行相机，`W/A/S/D` 飞行、`空格/Shift` 升降、移动鼠标转向、滚轮调速、屏幕中心准星执行当前工具。
 - **模组资源**：启动扫描 `./mods`（或 `LITECAT_MODS`）中的 `.jar`/`.zip`/解压文件夹，读取 `assets/<ns>/lang`（中文名）、贴图、blockstates、方块模型（variants/multipart/父模型继承/纹理变量/元素旋转/UV）；左侧信息卡显示模组统计。
-- **交互**：左键按当前工具执行；左键拖动旋转；Shift/右键/中键拖动平移；滚轮以光标为中心缩放；触控板双指平移/捏合缩放；右键点击吸取方块。
+- **交互**：左键按当前工具执行；左键拖动旋转；Shift/右键/中键拖动平移；滚轮以光标为中心缩放；触控板双指平移/捏合缩放；右键点击吸取方块。放置方块后自动选中，可在右侧“选中方块”卡片中查看坐标并打开“详细编辑方块信息”修改方块 ID 与状态属性。
 - **编辑工具**：选择、替换、放置、填充（六向连通，上限 200 万格）、擦除、吸管、替换同类、删除选中；均支持撤销/重做。
-- **界面**：调色板（数量排序/搜索/缩略图/属性）、图层切片（全部/单层/以下/以上）、方块信息、统计、导出对话框（四格式对比、多区域合并、旧版 ID 退化提示）、亮暗主题、Toast 与错误提示；快捷键 `Ctrl+O/S/Z/Shift+Z/Y`。
+- **界面**：左下角方块列表汇总当前版本官方方块与 `mods/` 模组方块，按方块 ID 去重（不区分状态变体），支持 ID/中文名搜索、缩略图与点击设为画笔；同卡片内提供版本选择、下载源选择与下载按钮；右侧选中方块信息与详细属性编辑、图层切片（全部/单层/以下/以上）、统计、导出对话框（四格式对比、多区域合并、旧版 ID 退化提示）、亮暗主题、Toast 与错误提示；快捷键 `Ctrl+O/S/Z/Shift+Z/Y`。
 
 ![选中方块与编辑工具](docs/images/ui-select.png)
 
@@ -29,7 +30,8 @@ internal/model    格式无关的 Document / Region / BlockState / BlockEntity
 internal/nbt      有序 Compound NBT 编解码（gzip/zlib/raw，512 MiB 上限）
 internal/formats  .litematic / .schem / .schematic / .nbt 编解码
 internal/editor   工具、撤销重做、Store（OSStore / MemoryStore）
-internal/modres   运行时 mods 扫描 + 模型 JSON 解析（无 UI/render 依赖）
+internal/modres   运行时 mods 扫描 + 版本官方资源/模型 JSON 解析（无 UI/render 依赖）
+internal/gamedata 版本清单、镜像/官方源下载与版本文件夹解压管理
 internal/render   场景/AO/投影四边形/软件光栅器/拾取/贴图与方块模型
 internal/screen   Lobe MyGo 界面与输入状态（Host/Store 注入，可无头测试）
 internal/mcnames  中文方块名；internal/analysis 统计；internal/sample 示例
@@ -56,3 +58,4 @@ go run ./tools/genscreenshots   # 重新生成 docs/images/*
 - `.schematic` 只支持经典数字 ID + 4 位元数据，现代属性会退化，无法映射的方块导出为石头并警告。
 - 放置工具不扩展区域；区域/包围盒上限 6400 万格，渲染最多 30 万方块/6 万面并提示简化。
 - 模组资源只解析语言、贴图、blockstate 与模型 JSON，不执行模组代码或自定义渲染器；模组 jar 在启动时扫描。
+- 版本资源下载需要网络；只支持包含 `assets/minecraft/blockstates` 与 `block/models` 的 1.13+ 客户端。下载后的 `versions/` 目录不入库，可用 `LITECAT_VERSIONS` 指定位置。

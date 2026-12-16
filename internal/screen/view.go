@@ -15,6 +15,7 @@ import (
 	"litecat/internal/model"
 	"litecat/internal/modres"
 	"math"
+	"sort"
 	"strings"
 	"time"
 )
@@ -34,6 +35,7 @@ var formatMeta = map[model.Format]formatInfo{
 func View(s *State) func(c *ui.Context) { return func(c *ui.Context) { s.view(c) } }
 func (s *State) view(c *ui.Context) {
 	theme.Apply(c)
+	s.drainVersionEvents()
 	tk := theme.TokensOf(c)
 	if s.App == nil {
 		s.App = editor.New(nil, "")
@@ -51,7 +53,7 @@ func (s *State) view(c *ui.Context) {
 		s.exportModal(c, tk)
 		feedback.ToastHost(c, feedback.ToastHostProps{Placement: feedback.ToastBottomRight})
 	})
-	when(s.needsFrame, func() { s.needsFrame = false; c.AnimationFrame() })
+	when(s.needsFrame || s.versionBusy || s.versionFetching, func() { s.needsFrame = false; c.AnimationFrame() })
 }
 func (s *State) handleShortcuts(c *ui.Context) {
 	when(c.Shortcut(ui.Cmd, ui.KeyO), s.OpenViaHost)
@@ -208,60 +210,69 @@ func (s *State) layerCard(c *ui.Context, tk *theme.Tokens) {
 	})
 }
 func (s *State) paletteCard(c *ui.Context, tk *theme.Tokens) {
-	usage := []model.BlockCount(nil)
-	if s.hasDoc() {
-		usage = s.App.Doc.PaletteUsage()
-	}
+	blocks := s.refreshPalette()
 	col := ui.Column(c).Grow(1).Basis(0).MinHeight(150).Padding(14).Gap(9).Radius(13).Background(cardBg(tk)).Border(1, cardBorder(tk))
 	col.Children(func() {
 		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, lucide.Palette()).FontSize(15).TextColor(tk.TextSecondary).Shrink(0)
 			ui.Text(c, "方块列表").FontSize(13).FontWeight(600).TextColor(tk.Text).SingleLine()
 			ui.Spacer(c).Grow(1)
-			pill(c, fmt.Sprintf("%d 种", len(usage)), subtleFill(tk), tk.TextTertiary)
+			pill(c, fmt.Sprintf("%d 种", len(blocks)), subtleFill(tk), tk.TextTertiary)
 		})
+		s.versionControls(c, tk)
+		dividerLine(c, tk)
 		ui.Column(c).AlignItems(ui.Stretch).Children(func() {
-			field.SearchBar(c, &s.Query, field.SearchBarProps{Placeholder: "搜索方块…", Size: theme.Small})
+			field.SearchBar(c, &s.Query, field.SearchBarProps{Placeholder: "搜索方块 ID / 名称…", Size: theme.Small})
 		})
-		if !s.hasDoc() {
-			ui.Text(c, "打开投影后显示调色板，点击方块设为画笔。").FontSize(12).TextColor(tk.TextTertiary)
-			return
-		}
 		query := strings.ToLower(strings.TrimSpace(s.Query))
-		filtered := make([]model.BlockCount, 0, len(usage))
-		for _, row := range usage {
-			if query == "" || strings.Contains(strings.ToLower(row.State.String()), query) ||
-				strings.Contains(strings.ToLower(shortState(row.State)), query) ||
-				strings.Contains(strings.ToLower(blockLabel(row.State)), query) {
-				filtered = append(filtered, row)
+		filtered := make([]paletteBlock, 0, len(blocks))
+		for _, b := range blocks {
+			if query == "" || strings.Contains(strings.ToLower(b.ID), query) ||
+				strings.Contains(strings.ToLower(b.Label), query) {
+				filtered = append(filtered, b)
 			}
 		}
 		if len(filtered) == 0 {
 			ui.Text(c, "没有匹配的方块").FontSize(12).TextColor(tk.TextTertiary)
 			return
 		}
-		const maxRows = 300
+		if query != "" {
+			rank := func(b paletteBlock) int {
+				id, label := strings.ToLower(b.ID), strings.ToLower(b.Label)
+				short := id
+				if i := strings.LastIndexByte(short, ':'); i >= 0 {
+					short = short[i+1:]
+				}
+				switch {
+				case id == query || short == query || label == query:
+					return 0
+				case strings.HasPrefix(short, query) || strings.HasPrefix(label, query):
+					return 1
+				default:
+					return 2
+				}
+			}
+			sort.SliceStable(filtered, func(i, j int) bool { return rank(filtered[i]) < rank(filtered[j]) })
+		}
+		const maxRows = 120
 		displayRows := filtered[:min(len(filtered), maxRows)]
-		activeKey := s.App.ActiveBlock.String()
+		activeID := s.App.ActiveBlock.Name
 		scroll := layout.ScrollArea(c, layout.ScrollAreaProps{Direction: layout.Vertical}, func() {
 			ui.Column(c).Gap(2).Children(func() {
-				for i, row := range displayRows {
-					st := row.State
-					selected := st.String() == activeKey
-					btn := ui.ButtonBase(c).Label(shortState(st)).Key(fmt.Sprintf("palette-%d-%s", i, st.String())).Row().AlignSelf(ui.Stretch).Gap(8).Padding(5, 7).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				for i, b := range displayRows {
+					selected := b.ID == activeID
+					btn := ui.ButtonBase(c).Label(b.ID).Key(fmt.Sprintf("palette-%d-%s", i, b.ID)).Row().AlignSelf(ui.Stretch).Gap(8).Padding(5, 7).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 					when(selected, func() { btn.Background(brandSoft(tk)).Border(1, brandColor(tk).Alpha(0.55)) })
 					when(!selected && btn.Hovered(), func() { btn.Background(subtleFill(tk)) })
 					btn.Children(func() {
-						textureSwatch(c, tk, st, 18)
+						textureSwatch(c, tk, b.State, 18)
 						ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(0).Children(func() {
-							ui.Text(c, truncateRunes(blockLabel(st), 22)).FontSize(12.5).FontWeight(550).TextColor(tk.Text).SingleLine()
-							props := propsText(st)
-							when(props != "", func() { ui.Text(c, truncateRunes(props, 26)).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine() })
+							ui.Text(c, truncateRunes(b.Label, 22)).FontSize(12.5).FontWeight(550).TextColor(tk.Text).SingleLine()
+							ui.Text(c, truncateRunes(b.ID, 28)).FontSize(10.5).TextColor(tk.TextTertiary).SingleLine()
 						})
-						ui.Text(c, formatCount(row.Count)).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
 					})
-					overlay.Tooltip(c, btn, blockLabel(st)+" · "+st.String(), overlay.TooltipProps{})
-					when(btn.Clicked(), func() { s.setBrush(st) })
+					overlay.Tooltip(c, btn, b.Label+" · "+b.ID, overlay.TooltipProps{})
+					when(btn.Clicked(), func() { s.setBrush(b.State) })
 				}
 				when(len(filtered) > maxRows, func() {
 					ui.Text(c, fmt.Sprintf("…还有 %d 种，请输入关键词筛选", len(filtered)-maxRows)).FontSize(11).TextColor(tk.TextTertiary).Padding(4, 6)
@@ -332,7 +343,7 @@ func (s *State) selectionCard(c *ui.Context, tk *theme.Tokens) {
 	card(c, tk, "选中方块", lucide.MousePointer2(), func() {
 		sel := s.App.Selected
 		if sel == nil {
-			ui.Text(c, "点击视口中的方块查看或编辑名称、属性与坐标。").FontSize(12).TextColor(tk.TextTertiary)
+			ui.Text(c, "放置或点击视口中的方块后，可在这里编辑名称、属性与坐标。").FontSize(12).TextColor(tk.TextTertiary)
 			return
 		}
 		st := sel.State

@@ -43,6 +43,7 @@ func main() {
 	app := editor.New(nil, "")
 	host := &desktopHost{&pointerManager{}}
 	state := screen.NewState(app, editor.OSStore{}, host)
+	state.StartVersionFetch()
 	if len(os.Args) > 1 {
 		_ = state.OpenPath(os.Args[1])
 	}
