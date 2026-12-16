@@ -36,6 +36,90 @@ func stateComp(name string, extra ...nbt.Entry) nbt.Value {
 func regionNode(pos, size model.Vec3, palette []nbt.Value, extra ...nbt.Entry) nbt.Value {
 	return nbt.NewCompound(append([]nbt.Entry{ent("Position", writeVec3Compound(pos)), ent("Size", writeVec3Compound(size)), ent("BlockStatePalette", nbt.NewList(nbt.TagCompound, palette))}, extra...)...)
 }
+func testEntity(t *testing.T, id string, pos [3]float64, extra ...nbt.Entry) *model.Entity {
+	entries := append([]nbt.Entry{eStr("id", id), ent("Pos", writeVec3Doubles(pos)), ent("Rotation", nbt.NewList(nbt.TagFloat, []nbt.Value{nbt.NewFloat(90), nbt.NewFloat(0)}))}, extra...)
+	data, err := nbt.Encode("", nbt.NewCompound(entries...))
+	must(t, err == nil, "encode entity: %v", err)
+	return &model.Entity{ID: id, Pos: pos, Data: data}
+}
+func TestEntitiesAcrossFormats(t *testing.T) {
+	doc := model.NewDocument(model.FormatLitematic)
+	r := model.EmptyRegion("main", v3(4, 2, -3), v3(4, 4, 4))
+	r.SetLocal(0, 0, 0, r.Intern(model.BlockState{Name: "minecraft:stone"}))
+	villager := testEntity(t, "minecraft:villager", [3]float64{1.5, 1, 2.25}, eStr("CustomName", `"Bob"`))
+	robot := testEntity(t, "mymod:robot", [3]float64{0.25, 3.5, 0.75})
+	r.Entities = []*model.Entity{villager, robot}
+	doc.AddRegion(r)
+	for _, f := range model.AllFormats {
+		res := enc(t, doc, f)
+		back := dec(t, res.Data, f)
+		must(t, back.EntityCount() == 2, "%s entity count = %d, want 2", f, back.EntityCount())
+		got := back.Regions[0].Entities
+		for i, want := range []*model.Entity{villager, robot} {
+			must(t, got[i].ID == want.ID && got[i].Pos == want.Pos, "%s entity %d = %+v, want %s %v", f, i, got[i], want.ID, want.Pos)
+			v, _, err := nbt.Decode(got[i].Data)
+			must(t, err == nil && v.Type == nbt.TagCompound, "%s entity %d payload invalid: %v", f, i, err)
+			must(t, stringOr(v.Get("id"), "") == want.ID, "%s entity %d id payload = %q", f, i, stringOr(v.Get("id"), ""))
+			pos, ok := readVec3Doubles(v.Get("Pos"))
+			must(t, ok && pos == want.Pos, "%s entity %d payload Pos = %v ok=%v", f, i, pos, ok)
+		}
+		v, _, err := nbt.Decode(got[0].Data)
+		must(t, err == nil && stringOr(v.Get("CustomName"), "") == `"Bob"` && v.Has("Rotation"), "%s entity payload fields lost: %s", f, v.DebugString())
+	}
+	root, _, _, err := nbt.DecodeAny(enc(t, doc, model.FormatSchem).Data)
+	must(t, err == nil, "schem entities decode: %v", err)
+	list, _ := root.Get("Entities").AsList()
+	must(t, len(list) == 2 && list[0].Has("Id") && list[0].Get("Pos").Type == nbt.TagList && list[0].Get("Data").Type == nbt.TagByteArray, "schem entities schema wrong: %s", root.Get("Entities").DebugString())
+	payload, _, _, err := nbt.DecodeAny(list[0].Get("Data").Bytes)
+	must(t, err == nil && stringOr(payload.Get("id"), "") == "minecraft:villager" && stringOr(payload.Get("CustomName"), "") == `"Bob"`, "schem entity Data wrong: %s err=%v", payload.DebugString(), err)
+	sroot, _, _, err := nbt.DecodeAny(enc(t, doc, model.FormatNBT).Data)
+	must(t, err == nil, "structure entities decode: %v", err)
+	elist, _ := sroot.Get("entities").AsList()
+	must(t, len(elist) == 2 && elist[0].Has("pos") && elist[0].Get("blockPos").Type == nbt.TagList && elist[0].Get("nbt").Type == nbt.TagCompound, "structure entities schema wrong: %s", sroot.Get("entities").DebugString())
+}
+func TestEntityDecodeVariants(t *testing.T) {
+	pig := nbt.NewCompound(eStr("id", "Pig"), ent("Pos", nbt.NewList(nbt.TagDouble, []nbt.Value{nbt.NewDouble(1.25), nbt.NewDouble(2), nbt.NewDouble(3.5)})), eStr("CustomName", "oink"))
+	sheepNoPos := nbt.NewCompound(eStr("id", "Sheep"))
+	litRoot := nbt.NewCompound(eInt("Version", 6), ent("Regions", nbt.NewCompound(ent("R", nbt.NewCompound(ent("Position", writeVec3Compound(v3(0, 0, 0))), ent("Size", writeVec3Compound(v3(2, 4, 4))), ent("BlockStatePalette", paletteList([]model.BlockState{model.AirState()}, false)), ent("Entities", nbt.NewList(nbt.TagCompound, []nbt.Value{pig, sheepNoPos})))))))
+	lit := dec(t, mustNBT(t, "", litRoot), model.FormatLitematic)
+	must(t, lit.EntityCount() == 1 && len(lit.Issues) > 0, "litematic entities count=%d issues=%v", lit.EntityCount(), lit.Issues)
+	pe := lit.Regions[0].Entities[0]
+	must(t, pe.ID == "minecraft:pig" && pe.Pos == [3]float64{1.25, 2, 3.5}, "litematic entity = %+v", pe)
+	payload, _, err := nbt.Decode(pe.Data)
+	must(t, err == nil && stringOr(payload.Get("CustomName"), "") == "oink" && stringOr(payload.Get("id"), "") == "minecraft:pig", "litematic payload = %s", payload.DebugString())
+
+	cowPayload, err := nbt.Encode("", nbt.NewCompound(eStr("id", "minecraft:cow"), eStr("CustomName", "moo")))
+	must(t, err == nil, "%v", err)
+	schemRoot := nbt.NewCompound(eShort("Width", 2), eShort("Height", 2), eShort("Length", 2), ent("Offset", writeVec3List(v3(10, 20, 30))), ent("Palette", nbt.NewCompound(eInt("minecraft:air", 0))), ent("BlockData", nbt.NewByteArray(encodeVarints([]uint32{0, 0, 0, 0, 0, 0, 0, 0}))), ent("Entities", nbt.NewList(nbt.TagCompound, []nbt.Value{
+		nbt.NewCompound(eStr("Id", "minecraft:cow"), ent("Pos", writeVec3Doubles([3]float64{1.5, 0.5, 0.5})), ent("Data", nbt.NewByteArray(cowPayload))),
+		nbt.NewCompound(eStr("Id", "minecraft:sheep"), ent("Pos", writeVec3Doubles([3]float64{0.5, 3, 1.5})), ent("Data", nbt.NewCompound(eStr("id", "minecraft:sheep"), eStr("CustomName", "baa")))),
+	})))
+	schem := dec(t, mustNBT(t, "", schemRoot), model.FormatSchem)
+	must(t, schem.EntityCount() == 2 && schem.Regions[0].Origin == v3(10, 20, 30), "schem entities count=%d origin=%v", schem.EntityCount(), schem.Regions[0].Origin)
+	ce, se := schem.Regions[0].Entities[0], schem.Regions[0].Entities[1]
+	must(t, ce.ID == "minecraft:cow" && ce.Pos == [3]float64{1.5, 0.5, 0.5} && se.ID == "minecraft:sheep" && se.Pos == [3]float64{0.5, 3, 1.5}, "schem entities = %+v %+v", ce, se)
+	for _, e := range []*model.Entity{ce, se} {
+		v, _, err := nbt.Decode(e.Data)
+		must(t, err == nil && v.Type == nbt.TagCompound && v.Has("CustomName"), "%s payload = %s err=%v", e.ID, v.DebugString(), err)
+	}
+
+	legacyRoot := nbt.NewCompound(eStr("Materials", "Alpha"), eShort("Width", 2), eShort("Height", 2), eShort("Length", 2), ent("Blocks", nbt.NewByteArray([]byte{1})), ent("Data", nbt.NewByteArray([]byte{0})), ent("Entities", nbt.NewList(nbt.TagCompound, []nbt.Value{
+		nbt.NewCompound(eStr("id", "Sheep"), ent("Pos", writeVec3Doubles([3]float64{0.5, 1, 0.5})), eStr("Color", "1")),
+	})))
+	legacy := dec(t, mustNBT(t, "Schematic", legacyRoot), model.FormatSchematic)
+	must(t, legacy.EntityCount() == 1 && legacy.Regions[0].Entities[0].ID == "minecraft:sheep" && legacy.Regions[0].Entities[0].Pos == [3]float64{0.5, 1, 0.5}, "legacy entity = %+v", legacy.Regions[0].Entities)
+
+	nbtRoot := nbt.NewCompound(eInt("DataVersion", 3465), ent("size", writeVec3List(v3(2, 2, 2))), ent("palette", nbt.NewList(nbt.TagCompound, []nbt.Value{stateComp("minecraft:air")})), ent("blocks", nbt.NewList(nbt.TagCompound, nil)), ent("entities", nbt.NewList(nbt.TagCompound, []nbt.Value{
+		nbt.NewCompound(ent("pos", writeVec3Doubles([3]float64{1.5, 0.25, 0.5})), ent("blockPos", writeVec3List(v3(1, 0, 0))), ent("nbt", nbt.NewCompound(eStr("id", "minecraft:bat"), ent("Pos", nbt.NewList(nbt.TagDouble, []nbt.Value{nbt.NewDouble(999), nbt.NewDouble(999), nbt.NewDouble(999)}))))),
+	})))
+	str := dec(t, mustNBT(t, "", nbtRoot), model.FormatNBT)
+	be := str.Regions[0].Entities[0]
+	must(t, be.ID == "minecraft:bat" && be.Pos == [3]float64{1.5, 0.25, 0.5}, "structure entity = %+v", be)
+	bv, _, err := nbt.Decode(be.Data)
+	bpos, _ := readVec3Doubles(bv.Get("Pos"))
+	must(t, err == nil && bpos == be.Pos, "structure entity payload Pos = %v", bpos)
+}
+
 func TestBitstream(t *testing.T) {
 	for _, c := range []struct{ p, w int }{{0, 0}, {1, 0}, {2, 2}, {3, 2}, {4, 2}, {5, 3}, {8, 3}, {9, 4}, {459, 9}} {
 		must(t, BitsPerBlock(c.p) == c.w, "BitsPerBlock(%d) = %d, want %d", c.p, BitsPerBlock(c.p), c.w)

@@ -1,6 +1,9 @@
 package render
 
-import "litecat/internal/model"
+import (
+	"litecat/internal/model"
+	"math"
+)
 
 const (
 	facePosX uint8 = 1 << iota
@@ -67,15 +70,25 @@ func (bt *BlockTextures) extra(i int) *Texture {
 	return bt.Extra[i]
 }
 
+type SceneEntity struct {
+	ID     string
+	Pos    [3]float64 // world position (feet)
+	Region int
+	Index  int
+}
+
 type Scene struct {
-	Bounds    model.Bounds
-	Voxels    []Voxel
-	TexSets   []BlockTextures
-	Shapes    []Shape
-	Truncated bool
+	Bounds            model.Bounds
+	Voxels            []Voxel
+	TexSets           []BlockTextures
+	Shapes            []Shape
+	Truncated         bool
+	Entities          []SceneEntity
+	EntitiesTruncated bool
 }
 
 const MaxSceneVoxels = 300_000
+const MaxSceneEntities = 4_000
 const maxAOBlocks = 4_000_000
 
 type LayerFilter struct {
@@ -253,8 +266,8 @@ scan:
 					}
 					world := model.Vec3{X: r.Origin.X + x, Y: wy, Z: r.Origin.Z + z}
 					var signLabel *VoxelSign
-					if (info.signFront.Valid || info.signBack.Valid) && len(r.Entities) > 0 {
-						if ent := r.EntityAt(x, y, z); ent != nil && ent.Sign != nil {
+					if (info.signFront.Valid || info.signBack.Valid) && len(r.BlockEntities) > 0 {
+						if ent := r.BlockEntityAt(x, y, z); ent != nil && ent.Sign != nil {
 							signLabel = signVoxelLabel(ent.Sign)
 						}
 					}
@@ -365,6 +378,32 @@ scan:
 		}
 	}
 	scene.Truncated = truncated
+	for ri, r := range doc.Regions {
+		for ei, e := range r.Entities {
+			if e == nil {
+				continue
+			}
+			wy := float64(r.Origin.Y) + e.Pos[1]
+			if filter.Enabled {
+				if by := int(math.Floor(wy)); by < filter.YMin || by > filter.YMax {
+					continue
+				}
+			}
+			if len(scene.Entities) >= MaxSceneEntities {
+				scene.EntitiesTruncated = true
+				break
+			}
+			scene.Entities = append(scene.Entities, SceneEntity{
+				ID:     e.ID,
+				Pos:    [3]float64{float64(r.Origin.X) + e.Pos[0], wy, float64(r.Origin.Z) + e.Pos[2]},
+				Region: ri,
+				Index:  ei,
+			})
+		}
+		if scene.EntitiesTruncated {
+			break
+		}
+	}
 	return scene
 }
 func waterFlowTurns(world model.Vec3, level int, waterAt func(model.Vec3) (waterCell, bool)) uint8 {

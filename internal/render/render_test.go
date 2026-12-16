@@ -109,6 +109,28 @@ func TestBuildSceneCullsInteriorAndTransparencies(t *testing.T) {
 	}
 }
 
+func TestSceneEntitiesWorldPositionsAndLayerFilter(t *testing.T) {
+	doc := model.NewDocument(model.FormatLitematic)
+	r := model.EmptyRegion("r", model.Vec3{X: 5, Y: 1, Z: -2}, model.Vec3{X: 3, Y: 3, Z: 3})
+	r.Entities = []*model.Entity{
+		{ID: "minecraft:pig", Pos: [3]float64{1.5, 2.5, 0.5}, Data: []byte{}},
+		{ID: "minecraft:cow", Pos: [3]float64{0.5, 0.5, 0.5}, Data: []byte{}},
+	}
+	doc.AddRegion(r)
+	scene := BuildScene(doc, LayerFilter{})
+	if len(scene.Entities) != 2 {
+		t.Fatalf("scene entities = %d", len(scene.Entities))
+	}
+	pig := scene.Entities[0]
+	if pig.ID != "minecraft:pig" || pig.Pos != [3]float64{6.5, 3.5, -1.5} || pig.Region != 0 || pig.Index != 0 {
+		t.Fatalf("pig scene entity = %+v", pig)
+	}
+	onlyY3 := BuildScene(doc, LayerFilter{Enabled: true, YMin: 3, YMax: 3})
+	if len(onlyY3.Entities) != 1 || onlyY3.Entities[0].ID != "minecraft:pig" {
+		t.Fatalf("filtered entities = %+v", onlyY3.Entities)
+	}
+}
+
 func TestShapesAndTextures(t *testing.T) {
 	stone := state("minecraft:stone")
 	a, b := TextureForFace(stone, 2), TextureForFace(stone, 2)

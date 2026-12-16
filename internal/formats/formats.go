@@ -7,6 +7,7 @@ import (
 	"litecat/internal/model"
 	"litecat/internal/nbt"
 	"maps"
+	"math"
 	"math/bits"
 	"slices"
 	"strconv"
@@ -21,7 +22,7 @@ func decodeSignEntities(list nbt.Value, region *model.Region) {
 		if region == nil || sign == nil || !ok || !region.InBounds(pos.X, pos.Y, pos.Z) {
 			continue
 		}
-		region.SetEntity(pos.X, pos.Y, pos.Z, &model.BlockEntity{ID: id, Sign: sign})
+		region.SetBlockEntity(pos.X, pos.Y, pos.Z, &model.BlockEntity{ID: id, Sign: sign})
 	}
 }
 func entityPos(node nbt.Value) (model.Vec3, bool) {
@@ -89,11 +90,11 @@ type signEntityEntry struct {
 }
 
 func sortedSignEntities(region *model.Region) []signEntityEntry {
-	if region == nil || len(region.Entities) == 0 {
+	if region == nil || len(region.BlockEntities) == 0 {
 		return nil
 	}
-	out := make([]signEntityEntry, 0, len(region.Entities))
-	for pos, e := range region.Entities {
+	out := make([]signEntityEntry, 0, len(region.BlockEntities))
+	for pos, e := range region.BlockEntities {
 		if e == nil || e.Sign == nil || !region.InBounds(pos.X, pos.Y, pos.Z) || !isSignState(region.StateAt(pos.X, pos.Y, pos.Z)) {
 			continue
 		}
@@ -113,6 +114,219 @@ func decodeSignHolders(region *model.Region, holders []nbt.Value, keys ...string
 			}
 		}
 	}
+}
+
+func firstListIn(holders []nbt.Value, keys ...string) (nbt.Value, bool) {
+	for _, h := range holders {
+		if v, ok := firstOf(h, keys...); ok && v.Type == nbt.TagList {
+			return v, true
+		}
+	}
+	return nbt.Value{}, false
+}
+func decodeDirectEntities(listVal nbt.Value, region *model.Region) []string {
+	items, ok := listVal.AsList()
+	if !ok || len(items) == 0 {
+		return nil
+	}
+	skipped := 0
+	for _, item := range items {
+		if item.Type != nbt.TagCompound {
+			skipped++
+			continue
+		}
+		pos, hasPos := readVec3Doubles(item.Get("Pos"))
+		if !hasPos {
+			pos, hasPos = readVec3Doubles(item.Get("pos"))
+		}
+		if !hasPos {
+			if bp, ok := readVec3List(item.Get("blockPos")); ok {
+				pos, hasPos = [3]float64{float64(bp.X), float64(bp.Y), float64(bp.Z)}, true
+			}
+		}
+		e := newEntity(stringOr(item.Get("id"), stringOr(item.Get("Id"), "")), pos, item)
+		if !hasPos || e == nil {
+			skipped++
+			continue
+		}
+		appendEntity(region, e)
+	}
+	return entityIssues(skipped)
+}
+func decodeSchemEntities(holders []nbt.Value, region *model.Region) []string {
+	listVal, ok := firstListIn(holders, "Entities", "entities")
+	if !ok {
+		return nil
+	}
+	items, _ := listVal.AsList()
+	skipped := 0
+	for _, item := range items {
+		if item.Type != nbt.TagCompound {
+			skipped++
+			continue
+		}
+		id := stringOr(item.Get("Id"), stringOr(item.Get("id"), ""))
+		pos, hasPos := readVec3Doubles(item.Get("Pos"))
+		if !hasPos {
+			pos, hasPos = readVec3Doubles(item.Get("pos"))
+		}
+		var payload nbt.Value
+		if d, ok := item.Lookup("Data"); ok {
+			switch d.Type {
+			case nbt.TagCompound:
+				payload = d
+			case nbt.TagByteArray:
+				payload, _ = decodeEntityPayload(d.Bytes)
+			}
+		}
+		if payload.Type != nbt.TagCompound {
+			if nb, ok := item.Lookup("NBT"); ok && nb.Type == nbt.TagCompound {
+				payload = nb
+			}
+		}
+		if !hasPos && payload.Type == nbt.TagCompound {
+			pos, hasPos = readVec3Doubles(payload.Get("Pos"))
+		}
+		e := newEntity(id, pos, payload)
+		if !hasPos || e == nil {
+			skipped++
+			continue
+		}
+		appendEntity(region, e)
+	}
+	return entityIssues(skipped)
+}
+func decodeStructureEntities(container nbt.Value, region *model.Region) []string {
+	items, ok := container.Get("entities").AsList()
+	if !ok || len(items) == 0 {
+		return nil
+	}
+	skipped := 0
+	for _, item := range items {
+		if item.Type != nbt.TagCompound {
+			skipped++
+			continue
+		}
+		var payload nbt.Value
+		if nb, ok := item.Lookup("nbt"); ok && nb.Type == nbt.TagCompound {
+			payload = nb
+		}
+		pos, hasPos := readVec3Doubles(item.Get("pos"))
+		if !hasPos {
+			if bp, ok := readVec3List(item.Get("blockPos")); ok {
+				pos, hasPos = [3]float64{float64(bp.X), float64(bp.Y), float64(bp.Z)}, true
+			}
+		}
+		if !hasPos && payload.Type == nbt.TagCompound {
+			pos, hasPos = readVec3Doubles(payload.Get("Pos"))
+		}
+		id := stringOr(payload.Get("id"), stringOr(item.Get("id"), stringOr(item.Get("Id"), "")))
+		e := newEntity(id, pos, payload)
+		if !hasPos || e == nil {
+			skipped++
+			continue
+		}
+		appendEntity(region, e)
+	}
+	return entityIssues(skipped)
+}
+func encodeRegionEntities(region *model.Region) []nbt.Value {
+	if region == nil {
+		return nil
+	}
+	out := make([]nbt.Value, 0, len(region.Entities))
+	for _, e := range region.Entities {
+		if e != nil {
+			out = append(out, entityPayload(e))
+		}
+	}
+	return out
+}
+
+func canonicalEntityID(id string) string {
+	id = strings.ToLower(strings.TrimSpace(id))
+	if id == "" {
+		return ""
+	}
+	if !strings.ContainsRune(id, ':') {
+		id = "minecraft:" + id
+	}
+	return id
+}
+func readVec3Doubles(v nbt.Value) ([3]float64, bool) {
+	var out [3]float64
+	list, ok := v.AsList()
+	if !ok || len(list) < 3 {
+		return out, false
+	}
+	for i := range 3 {
+		if f, ok := list[i].AsFloat64(); ok {
+			out[i] = f
+		} else if n, ok := list[i].AsInt64(); ok {
+			out[i] = float64(n)
+		} else {
+			return out, false
+		}
+	}
+	return out, true
+}
+func writeVec3Doubles(p [3]float64) nbt.Value {
+	return nbt.NewList(nbt.TagDouble, []nbt.Value{nbt.NewDouble(p[0]), nbt.NewDouble(p[1]), nbt.NewDouble(p[2])})
+}
+func floorVec3(p [3]float64) model.Vec3 {
+	return model.Vec3{X: int(math.Floor(p[0])), Y: int(math.Floor(p[1])), Z: int(math.Floor(p[2]))}
+}
+func decodeEntityPayload(data []byte) (nbt.Value, bool) {
+	if len(data) == 0 {
+		return nbt.Value{}, false
+	}
+	v, _, _, err := nbt.DecodeAny(data)
+	if err != nil || v.Type != nbt.TagCompound {
+		return nbt.Value{}, false
+	}
+	return v, true
+}
+func newEntity(id string, pos [3]float64, payload nbt.Value) *model.Entity {
+	payload = payload.Clone()
+	if payload.Type != nbt.TagCompound {
+		payload = nbt.NewCompound()
+	}
+	if id = canonicalEntityID(id); id == "" {
+		id = canonicalEntityID(stringOr(payload.Get("id"), stringOr(payload.Get("Id"), "")))
+	}
+	if id == "" {
+		return nil
+	}
+	payload.Set("id", nbt.NewString(id))
+	payload.Set("Pos", writeVec3Doubles(pos))
+	data, err := nbt.Encode("", payload)
+	if err != nil {
+		return nil
+	}
+	return &model.Entity{ID: id, Pos: pos, Data: data}
+}
+func entityPayload(e *model.Entity) nbt.Value {
+	payload, ok := decodeEntityPayload(e.Data)
+	if !ok {
+		payload = nbt.NewCompound()
+	}
+	id := canonicalEntityID(e.ID)
+	if id == "" {
+		id = canonicalEntityID(stringOr(payload.Get("id"), ""))
+	}
+	if id != "" {
+		payload.Set("id", nbt.NewString(id))
+	}
+	payload.Set("Pos", writeVec3Doubles(e.Pos))
+	return payload
+}
+func appendEntity(region *model.Region, e *model.Entity) {
+	if region != nil && e != nil {
+		region.Entities = append(region.Entities, e)
+	}
+}
+func entityIssues(skipped int) []string {
+	return pick(skipped == 0, []string(nil), []string{fmt.Sprintf("跳过 %d 个缺少位置或 ID 的实体", skipped)})
 }
 
 type EncodeResult struct {
@@ -524,6 +738,7 @@ func decodeLitematicRegion(name string, node nbt.Value) (*model.Region, []string
 		return nil, append(issues, err.Error())
 	}
 	decodeSignHolders(region, []nbt.Value{node}, "TileEntities", "BlockEntities")
+	issues = append(issues, decodeDirectEntities(node.Get("Entities"), region)...)
 	return region, issues
 }
 func decodeLitematicPalette(node nbt.Value) ([]model.BlockState, []string) {
@@ -595,6 +810,9 @@ func encodeLitematic(doc *model.Document) (EncodeResult, error) {
 				list = append(list, comp)
 			}
 			region.Set("TileEntities", nbt.NewList(nbt.TagCompound, list))
+		}
+		if list := encodeRegionEntities(r); len(list) > 0 {
+			region.Set("Entities", nbt.NewList(nbt.TagCompound, list))
 		}
 		regionEntries = append(regionEntries, ent(name, region))
 	}
@@ -671,6 +889,7 @@ func decodeSchem(root nbt.Value) (*model.Document, error) {
 		return nil, err
 	}
 	decodeSignHolders(region, []nbt.Value{container, root, blocksNode}, "BlockEntities", "TileEntities")
+	doc.Issues = append(doc.Issues, decodeSchemEntities([]nbt.Value{container, root, blocksNode}, region)...)
 	doc.Name = pick(doc.Name == "", "Schematic", doc.Name)
 	doc.AddRegion(region)
 	return doc, nil
@@ -800,7 +1019,20 @@ func encodeSchem(doc *model.Document) (EncodeResult, error) {
 		blockEntities = append(blockEntities, nbt.NewCompound(eStr("Id", pick(se.Entity.ID == "", "minecraft:sign", se.Entity.ID)), ent("Pos", nbt.NewIntArray([]int32{int32(p.X), int32(p.Y), int32(p.Z)})), ent("NBT", encodeSignCompound(se.Entity.ID, se.Entity.Sign))))
 	}
 	blocks := nbt.NewCompound(ent("Palette", nbt.NewCompound(paletteEntries...)), ent("Data", nbt.NewByteArray(encodeVarints(indices))), ent("BlockEntities", nbt.NewList(nbt.TagCompound, blockEntities)))
-	root := nbt.NewCompound(eInt("Version", 2), eInt("DataVersion", dvOr(doc)), ent("Metadata", metadata), eShort("Width", int16(uint16(flat.Size.X))), eShort("Height", int16(uint16(flat.Size.Y))), eShort("Length", int16(uint16(flat.Size.Z))), ent("Offset", writeVec3List(flat.Origin)), eInt("PaletteMax", int32(len(keys))), ent("Blocks", blocks))
+	entities := make([]nbt.Value, 0, len(flat.Entities))
+	for _, e := range flat.Entities {
+		if e == nil {
+			continue
+		}
+		payload := entityPayload(e)
+		id := canonicalEntityID(stringOr(payload.Get("id"), e.ID))
+		data, err := nbt.Encode("", payload)
+		if err != nil {
+			continue
+		}
+		entities = append(entities, nbt.NewCompound(eStr("Id", id), ent("Pos", writeVec3Doubles(e.Pos)), ent("Data", nbt.NewByteArray(data))))
+	}
+	root := nbt.NewCompound(eInt("Version", 2), eInt("DataVersion", dvOr(doc)), ent("Metadata", metadata), eShort("Width", int16(uint16(flat.Size.X))), eShort("Height", int16(uint16(flat.Size.Y))), eShort("Length", int16(uint16(flat.Size.Z))), ent("Offset", writeVec3List(flat.Origin)), eInt("PaletteMax", int32(len(keys))), ent("Blocks", blocks), ent("Entities", nbt.NewList(nbt.TagCompound, entities)))
 	return finish(root, "Schematic", warnings)
 }
 func byteAt(b []byte, i int) byte {
@@ -862,6 +1094,9 @@ func decodeSchematic(root nbt.Value) (*model.Document, error) {
 		return nil, err
 	}
 	decodeSignHolders(region, []nbt.Value{container, root}, "TileEntities")
+	if listVal, ok := firstListIn([]nbt.Value{container, root}, "Entities", "entities"); ok {
+		doc.Issues = append(doc.Issues, decodeDirectEntities(listVal, region)...)
+	}
 	doc.AddRegion(region)
 	return doc, nil
 }
@@ -916,7 +1151,13 @@ func encodeSchematic(doc *model.Document) (EncodeResult, error) {
 		setPos(&comp, p)
 		tileEntities = append(tileEntities, comp)
 	}
-	root := nbt.NewCompound(eStr("Materials", "Alpha"), eShort("Width", int16(flat.Size.X)), eShort("Height", int16(flat.Size.Y)), eShort("Length", int16(flat.Size.Z)), ent("Blocks", nbt.NewByteArray(blocks)), ent("Data", nbt.NewByteArray(meta)), ent("Entities", nbt.NewList(nbt.TagCompound, nil)), ent("TileEntities", nbt.NewList(nbt.TagCompound, tileEntities)))
+	entities := make([]nbt.Value, 0, len(flat.Entities))
+	for _, e := range flat.Entities {
+		if e != nil {
+			entities = append(entities, entityPayload(e))
+		}
+	}
+	root := nbt.NewCompound(eStr("Materials", "Alpha"), eShort("Width", int16(flat.Size.X)), eShort("Height", int16(flat.Size.Y)), eShort("Length", int16(flat.Size.Z)), ent("Blocks", nbt.NewByteArray(blocks)), ent("Data", nbt.NewByteArray(meta)), ent("Entities", nbt.NewList(nbt.TagCompound, entities)), ent("TileEntities", nbt.NewList(nbt.TagCompound, tileEntities)))
 	if add != nil {
 		root.Set("AddBlocks", nbt.NewByteArray(add))
 	}
@@ -999,8 +1240,9 @@ func decodeStructure(root nbt.Value) (*model.Document, error) {
 		return nil, err
 	}
 	for _, se := range pendingEntities {
-		region.SetEntity(se.Pos.X, se.Pos.Y, se.Pos.Z, se.Entity)
+		region.SetBlockEntity(se.Pos.X, se.Pos.Y, se.Pos.Z, se.Entity)
 	}
+	doc.Issues = append(doc.Issues, decodeStructureEntities(container, region)...)
 	doc.AddRegion(region)
 	return doc, nil
 }
@@ -1018,12 +1260,19 @@ func encodeStructure(doc *model.Document) (EncodeResult, error) {
 		pidx = pick(int(pidx) >= len(flat.Palette), 0, pidx)
 		x, z, y := idx%sx, idx/sx%sz, idx/(sx*sz)
 		entries := []nbt.Entry{ent("pos", writeVec3List(model.Vec3{X: x, Y: y, Z: z})), eInt("state", int32(pidx))}
-		if e := flat.EntityAt(x, y, z); e != nil && e.Sign != nil {
+		if e := flat.BlockEntityAt(x, y, z); e != nil && e.Sign != nil {
 			entries = append(entries, ent("nbt", encodeSignCompound(e.ID, e.Sign)))
 		}
 		blocks = append(blocks, nbt.NewCompound(entries...))
 	}
-	root := nbt.NewCompound(eInt("DataVersion", dvOr(doc)), ent("size", writeVec3List(flat.Size)), ent("palette", paletteList(flat.Palette, true)), ent("blocks", nbt.NewList(nbt.TagCompound, blocks)), ent("entities", nbt.NewList(nbt.TagCompound, nil)))
+	entities := make([]nbt.Value, 0, len(flat.Entities))
+	for _, e := range flat.Entities {
+		if e == nil {
+			continue
+		}
+		entities = append(entities, nbt.NewCompound(ent("pos", writeVec3Doubles(e.Pos)), ent("blockPos", writeVec3List(floorVec3(e.Pos))), ent("nbt", entityPayload(e))))
+	}
+	root := nbt.NewCompound(eInt("DataVersion", dvOr(doc)), ent("size", writeVec3List(flat.Size)), ent("palette", paletteList(flat.Palette, true)), ent("blocks", nbt.NewList(nbt.TagCompound, blocks)), ent("entities", nbt.NewList(nbt.TagCompound, entities)))
 	if doc.Author != "" {
 		root.Set("author", nbt.NewString(doc.Author))
 	}

@@ -59,6 +59,16 @@ func TestModel(t *testing.T) {
 	lr := EmptyRegion("r", Vec3{}, Vec3{2, 1, 1})
 	ia, ib := lr.Intern(la), lr.Intern(lb)
 	ck(t, ia != ib && len(lr.Palette) == 3, "legacy states merged: %d %d len=%d", ia, ib, len(lr.Palette))
+	er := EmptyRegion("e", Vec3{10, 0, 0}, Vec3{1, 1, 1})
+	er.Entities = []*Entity{{ID: "minecraft:pig", Pos: [3]float64{0.5, 0, 0.5}, Data: []byte{1, 2, 3}}}
+	ec := er.Clone()
+	ec.Entities[0].Data[0] = 9
+	ck(t, er.Entities[0].Data[0] == 1 && ec.Entities[0].ID == "minecraft:pig", "entity clone aliased data")
+	adoc := NewDocument(FormatSchematic)
+	adoc.Regions = []*Region{r1, er}
+	ck(t, adoc.EntityCount() == 1, "EntityCount = %d", adoc.EntityCount())
+	aflat, err := adoc.Flatten()
+	ck(t, err == nil && len(aflat.Entities) == 1 && aflat.Entities[0].Pos == [3]float64{10.5, 0, 0.5}, "flatten entity = %+v, err=%v", aflat.Entities, err)
 	cr := EmptyRegion("r", Vec3{}, Vec3{1, 1, 1})
 	cr.SetLocal(0, 0, 0, cr.Intern(BlockState{Name: "minecraft:stone"}))
 	cdoc := NewDocument(FormatLitematic)

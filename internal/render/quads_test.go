@@ -11,7 +11,7 @@ func TestProjectSignsCullsAndProjects(t *testing.T) {
 	doc := model.NewDocument(model.FormatLitematic)
 	r := model.EmptyRegion("r", model.Vec3{}, model.Vec3{X: 1, Y: 2, Z: 1})
 	r.SetLocal(0, 0, 0, r.Intern(state("minecraft:oak_sign", "rotation", "0", "waterlogged", "false")))
-	r.SetEntity(0, 0, 0, &model.BlockEntity{
+	r.SetBlockEntity(0, 0, 0, &model.BlockEntity{
 		ID:   "minecraft:sign",
 		Sign: &model.SignData{Front: model.SignText{Lines: [4]string{"hi", "", "", ""}}},
 	})

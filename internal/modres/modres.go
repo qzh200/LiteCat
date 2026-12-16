@@ -517,21 +517,14 @@ func (s *Store) BlockName(ns, block string) (string, bool) {
 	return s.BlockNameLocale(ns, block, locales...)
 }
 
-// BlockNameLocale resolves a block name only from the requested locales, in
-// order. Runtime version stores may ship English-only language files, so
-// callers that need Chinese can avoid overriding their own localized fallback.
-func (s *Store) BlockNameLocale(ns, block string, locales ...string) (string, bool) {
-	if s == nil || ns == "" || block == "" || len(locales) == 0 {
+func (s *Store) langText(ns string, locales []string, keys ...string) (string, bool) {
+	if s == nil || ns == "" || len(locales) == 0 {
 		return "", false
-	}
-	if strings.ContainsRune(block, ':') {
-		ns, block = splitRef(block)
 	}
 	byLoc := s.langs[ns]
 	if byLoc == nil {
 		return "", false
 	}
-	keys := []string{"block." + ns + "." + block, "block." + block, "item." + ns + "." + block}
 	for _, loc := range locales {
 		loc = strings.ToLower(strings.ReplaceAll(loc, "-", "_"))
 		m := byLoc[loc]
@@ -542,6 +535,48 @@ func (s *Store) BlockNameLocale(ns, block string, locales ...string) (string, bo
 		}
 	}
 	return "", false
+}
+
+// BlockNameLocale resolves a block name only from the requested locales, in
+// order. Runtime version stores may ship English-only language files, so
+// callers that need Chinese can avoid overriding their own localized fallback.
+func (s *Store) BlockNameLocale(ns, block string, locales ...string) (string, bool) {
+	if s == nil || ns == "" || block == "" || len(locales) == 0 {
+		return "", false
+	}
+	if strings.ContainsRune(block, ':') {
+		ns, block = splitRef(block)
+	}
+	return s.langText(ns, locales, "block."+ns+"."+block, "block."+block, "item."+ns+"."+block)
+}
+
+// EntityName resolves an entity display name (zh_cn, zh_tw, en_us, then other
+// loaded locales).
+func (s *Store) EntityName(ns, entity string) (string, bool) {
+	if s == nil || ns == "" || entity == "" {
+		return "", false
+	}
+	locales := []string{"zh_cn", "zh_tw", "en_us"}
+	if strings.ContainsRune(entity, ':') {
+		ns, entity = splitRef(entity)
+	}
+	byLoc := s.langs[ns]
+	for loc := range byLoc {
+		if loc != "zh_cn" && loc != "zh_tw" && loc != "en_us" {
+			locales = append(locales, loc)
+		}
+	}
+	sort.Strings(locales[3:])
+	return s.EntityNameLocale(ns, entity, locales...)
+}
+func (s *Store) EntityNameLocale(ns, entity string, locales ...string) (string, bool) {
+	if s == nil || ns == "" || entity == "" || len(locales) == 0 {
+		return "", false
+	}
+	if strings.ContainsRune(entity, ':') {
+		ns, entity = splitRef(entity)
+	}
+	return s.langText(ns, locales, "entity."+ns+"."+entity, "entity."+entity)
 }
 func defaultVariantScore(props map[string]string) int {
 	score := 0

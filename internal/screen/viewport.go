@@ -174,7 +174,10 @@ func (s *State) paintViewport(c *ui.Context, tk *theme.Tokens, p *ui.Painter, r 
 		return
 	}
 	proj := s.frame.Projection
-	p.Clip(r, 0, func() { s.drawScene(p, r, proj) })
+	p.Clip(r, 0, func() {
+		s.drawScene(p, r, proj)
+		s.drawEntityMarkers(p, r, proj, tk)
+	})
 	accent := brandColor(tk)
 	projPoint := func(x, y float64) (float32, float32) { return r.X + float32(x), r.Y + float32(y) }
 	fillLoop := func(loop [][2]float64, fill, stroke ui.Color, width float32) {

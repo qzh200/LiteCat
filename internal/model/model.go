@@ -41,12 +41,18 @@ type BlockEntity struct {
 	ID   string
 	Sign *SignData
 }
+type Entity struct {
+	ID   string     // canonical namespaced entity id, e.g. minecraft:pig
+	Pos  [3]float64 // region-local feet position
+	Data []byte     // canonical entity NBT compound (unnamed root)
+}
 type Region struct {
-	Name         string
-	Origin, Size Vec3
-	Palette      []BlockState
-	Blocks       []uint32
-	Entities     map[Vec3]*BlockEntity
+	Name          string
+	Origin, Size  Vec3
+	Palette       []BlockState
+	Blocks        []uint32
+	BlockEntities map[Vec3]*BlockEntity
+	Entities      []*Entity
 }
 type Bounds struct {
 	Valid    bool
@@ -166,6 +172,14 @@ func (e *BlockEntity) Clone() *BlockEntity {
 	}
 	return &out
 }
+func (e *Entity) Clone() *Entity {
+	if e == nil {
+		return nil
+	}
+	out := *e
+	out.Data = append([]byte(nil), e.Data...)
+	return &out
+}
 func NewRegion(name string, origin, size Vec3, palette []BlockState, blocks []uint32) (*Region, error) {
 	vol := int64(size.X) * int64(size.Y) * int64(size.Z)
 	switch {
@@ -230,24 +244,24 @@ func (r *Region) StateAtWorld(w Vec3) (BlockState, bool) {
 	}
 	return r.StateAt(l.X, l.Y, l.Z), true
 }
-func (r *Region) EntityAt(x, y, z int) *BlockEntity {
+func (r *Region) BlockEntityAt(x, y, z int) *BlockEntity {
 	if r == nil {
 		return nil
 	}
-	return r.Entities[Vec3{x, y, z}]
+	return r.BlockEntities[Vec3{x, y, z}]
 }
-func (r *Region) SetEntity(x, y, z int, e *BlockEntity) {
+func (r *Region) SetBlockEntity(x, y, z int, e *BlockEntity) {
 	if r == nil {
 		return
 	}
 	if e == nil {
-		delete(r.Entities, Vec3{x, y, z})
+		delete(r.BlockEntities, Vec3{x, y, z})
 		return
 	}
-	if r.Entities == nil {
-		r.Entities = map[Vec3]*BlockEntity{}
+	if r.BlockEntities == nil {
+		r.BlockEntities = map[Vec3]*BlockEntity{}
 	}
-	r.Entities[Vec3{x, y, z}] = e
+	r.BlockEntities[Vec3{x, y, z}] = e
 }
 func (r *Region) SetLocal(x, y, z int, pidx uint32) bool {
 	if idx := r.Index(x, y, z); r.InBounds(x, y, z) && idx < len(r.Blocks) {
@@ -289,10 +303,16 @@ func (r *Region) Clone() *Region {
 		out.Palette[i] = r.Palette[i].Clone()
 	}
 	out.Blocks = append([]uint32(nil), r.Blocks...)
+	if len(r.BlockEntities) > 0 {
+		out.BlockEntities = make(map[Vec3]*BlockEntity, len(r.BlockEntities))
+		for pos, e := range r.BlockEntities {
+			out.BlockEntities[pos] = e.Clone()
+		}
+	}
 	if len(r.Entities) > 0 {
-		out.Entities = make(map[Vec3]*BlockEntity, len(r.Entities))
-		for pos, e := range r.Entities {
-			out.Entities[pos] = e.Clone()
+		out.Entities = make([]*Entity, 0, len(r.Entities))
+		for _, e := range r.Entities {
+			out.Entities = append(out.Entities, e.Clone())
 		}
 	}
 	return out
@@ -327,6 +347,16 @@ func (d *Document) Bounds() Bounds {
 	return out
 }
 func (d *Document) TotalVolume() int64 { return d.Bounds().Volume() }
+func (d *Document) EntityCount() int {
+	if d == nil {
+		return 0
+	}
+	n := 0
+	for _, r := range d.Regions {
+		n += len(r.Entities)
+	}
+	return n
+}
 func (d *Document) NonAirCount() int64 {
 	var n int64
 	for _, r := range d.Regions {
@@ -410,10 +440,20 @@ func (d *Document) Flatten() (*Region, error) {
 				}
 			}
 		}
-		for pos, e := range r.Entities {
+		for pos, e := range r.BlockEntities {
 			if r.InBounds(pos.X, pos.Y, pos.Z) {
-				out.SetEntity(pos.X+off.X, pos.Y+off.Y, pos.Z+off.Z, e.Clone())
+				out.SetBlockEntity(pos.X+off.X, pos.Y+off.Y, pos.Z+off.Z, e.Clone())
 			}
+		}
+		for _, e := range r.Entities {
+			ce := e.Clone()
+			if ce == nil {
+				continue
+			}
+			ce.Pos[0] += float64(off.X)
+			ce.Pos[1] += float64(off.Y)
+			ce.Pos[2] += float64(off.Z)
+			out.Entities = append(out.Entities, ce)
 		}
 	}
 	return out, nil

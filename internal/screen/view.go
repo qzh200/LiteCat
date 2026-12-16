@@ -149,6 +149,7 @@ func (s *State) fileCard(c *ui.Context, tk *theme.Tokens) {
 			miniStat(c, tk, formatCount(doc.NonAirCount()), "方块")
 			miniStat(c, tk, fmt.Sprintf("%d", len(doc.Regions)), "区域")
 			miniStat(c, tk, fmt.Sprintf("%d", len(usage)), "种类")
+			miniStat(c, tk, fmt.Sprintf("%d", doc.EntityCount()), "实体")
 		})
 		var meta []string
 		ver := choose(doc.Format == model.FormatLitematic && doc.LitematicVersion > 0, fmt.Sprintf("Litematic v%d", doc.LitematicVersion), choose(doc.Format == model.FormatSchem && doc.FormatVersion > 0, fmt.Sprintf("Sponge v%d", doc.FormatVersion), ""))
@@ -296,6 +297,7 @@ func (s *State) rightSidebar(c *ui.Context, tk *theme.Tokens, bodyH int) {
 			when(s.hasDoc() && len(s.App.Doc.Issues) > 0, func() { s.issuesCard(c, tk) })
 			s.toolCard(c, tk)
 			s.selectionCard(c, tk)
+			s.entityCard(c, tk)
 		})
 	})
 	scroll.Width(rightWidth).Height(float32(bodyH)).Shrink(0)
@@ -466,6 +468,7 @@ func (s *State) exportModal(c *ui.Context, tk *theme.Tokens) {
 			summaryRow("包围盒尺寸", fmt.Sprintf("%d × %d × %d", size.X, size.Y, size.Z))
 			summaryRow("非空气方块", formatCount(s.App.Doc.NonAirCount()))
 			summaryRow("区域数量", fmt.Sprintf("%d", len(s.App.Doc.Regions)))
+			summaryRow("实体数量", fmt.Sprintf("%d", s.App.Doc.EntityCount()))
 			when(s.ExportFormat != model.FormatLitematic && len(s.App.Doc.Regions) > 1, func() {
 				ui.Text(c, "多区域将合并为一个包围盒，空隙以空气填充。").FontSize(11).TextColor(tk.Warning)
 			})

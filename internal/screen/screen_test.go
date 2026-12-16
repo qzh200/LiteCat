@@ -607,6 +607,31 @@ func TestBlockEditorEditsSelectedAndRegionCardHidden(t *testing.T) {
 	click(t, tt, "撤销")
 	eq(t, cellState(st, 0, 0, 0, 0).Name, "minecraft:oak_stairs")
 }
+func TestEntityCardSelectionAndViewportMarker(t *testing.T) {
+	doc := model.NewDocument(model.FormatLitematic)
+	r := model.EmptyRegion("village", model.Vec3{}, model.Vec3{X: 3, Y: 3, Z: 3})
+	pidx := r.Intern(model.BlockState{Name: "minecraft:stone"})
+	for i := range r.Blocks {
+		r.Blocks[i] = pidx
+	}
+	r.Entities = []*model.Entity{{ID: "minecraft:villager", Pos: [3]float64{1.5, 1, 1.5}}}
+	doc.AddRegion(r)
+	st, tt, _, _ := newStateWithDoc(t, doc, "village.litematic")
+	has(t, tt, "实体", "村民", "minecraft:villager")
+	ok(t, st.scene != nil && len(st.scene.Entities) == 1 && st.App.Doc.EntityCount() == 1, "scene/doc entities missing: %+v", st.scene)
+	ox, oy := canvasOriginDIP()
+	dx, dy := st.frame.Projection.ProjectDIP(1.5, 1.9, 1.5)
+	px, py := int(ox+float32(dx)), int(oy+float32(dy))
+	before := tt.Image().RGBAAt(px, py)
+	ok(t, int(before.R) > int(before.B)+40, "entity marker pixel not amber: %+v at (%d,%d)", before, px, py)
+	click(t, tt, "minecraft:villager")
+	settle(tt, 50*time.Millisecond)
+	ok(t, st.SelectedEntity != nil && st.SelectedEntity.Region == 0 && st.SelectedEntity.Index == 0, "entity not selected: %+v", st.SelectedEntity)
+	has(t, tt, "世界 (1.50, 1.00, 1.50)", "局部 (1.50, 1.00, 1.50)")
+	after := tt.Image().RGBAAt(px, py)
+	ok(t, after.B > after.R, "selected entity marker not accent: %+v at (%d,%d)", after, px, py)
+}
+
 func TestExampleFilesOpenAndRender(t *testing.T) {
 	dir := filepath.Join("..", "..", "example")
 	entries, err := os.ReadDir(dir)

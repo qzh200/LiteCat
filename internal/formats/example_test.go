@@ -44,9 +44,15 @@ func TestExampleFiles(t *testing.T) {
 		native := enc(t, doc, sourceFormat)
 		nativeBack := dec(t, native.Data, sourceFormat)
 		must(t, len(nativeBack.Regions) == len(doc.Regions), "%s: native regions = %d, want %d", name, len(nativeBack.Regions), len(doc.Regions))
+		must(t, nativeBack.EntityCount() == doc.EntityCount(), "%s: native entities = %d, want %d", name, nativeBack.EntityCount(), doc.EntityCount())
 		for ri := range doc.Regions {
 			want, got := doc.Regions[ri], nativeBack.Regions[ri]
 			must(t, got.Origin == want.Origin && got.Size == want.Size && got.Volume() == want.Volume(), "%s: region %d geometry wrong", name, ri)
+			must(t, len(got.Entities) == len(want.Entities), "%s: region %d entities = %d, want %d", name, ri, len(got.Entities), len(want.Entities))
+			for ei := range want.Entities {
+				we, ge := want.Entities[ei], got.Entities[ei]
+				must(t, ge.ID == we.ID && ge.Pos == we.Pos && string(ge.Data) == string(we.Data), "%s: region %d entity %d mismatch: got %s %v, want %s %v", name, ri, ei, ge.ID, ge.Pos, we.ID, we.Pos)
+			}
 			for i := range want.Blocks {
 				ws, gs := want.StateOf(want.Blocks[i]), got.StateOf(got.Blocks[i])
 				must(t, ws.Equal(gs), "%s: native region %d cell %d = %v, want %v", name, ri, i, gs, ws)
@@ -59,6 +65,7 @@ func TestExampleFiles(t *testing.T) {
 			res := enc(t, doc, target)
 			back := dec(t, res.Data, target)
 			must(t, back.NonAirCount() == doc.NonAirCount(), "%s -> %s: non-air = %d, want %d", name, target, back.NonAirCount(), doc.NonAirCount())
+			must(t, back.EntityCount() == doc.EntityCount(), "%s -> %s: entities = %d, want %d", name, target, back.EntityCount(), doc.EntityCount())
 			compareExampleCells(t, name, sourceFormat, target, doc, back, target != model.FormatSchematic && sourceFormat != model.FormatSchematic)
 		}
 	}

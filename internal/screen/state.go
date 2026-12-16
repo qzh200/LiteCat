@@ -68,6 +68,7 @@ type State struct {
 	lastSpectator                                                                       time.Time
 	ExportFormat                                                                        model.Format
 	BlockEditOpen                                                                       bool
+	SelectedEntity                                                                      *EntityRef
 	blockEditName, blockEditNewKey, blockEditNewValue, blockEditErr                     string
 	blockEditProps                                                                      []*blockEditProp
 	scene                                                                               *render.Scene
@@ -116,6 +117,7 @@ func (s *State) bounds() model.Bounds {
 func (s *State) syncAfterLoad() {
 	s.Camera, s.orbitCamera, s.spectatorSpeed, s.lastSpectator, s.spectatorFocusPending, s.spectatorLockPending, s.pointerLocked, s.pointerSeen, s.LayerMode, s.Query, s.Hover, s.dragActive, s.dragMode, s.scene, s.signLayouts, s.frameValid, s.sceneDirty, s.needsFrame, s.LastAction, s.Layer = render.DefaultCamera(), render.DefaultCamera(), 0, time.Time{}, false, false, false, false, LayerAll, "", nil, false, dragNone, nil, nil, false, true, true, "", 0
 	s.BlockEditOpen, s.blockEditName, s.blockEditNewKey, s.blockEditNewValue, s.blockEditErr, s.blockEditProps = false, "", "", "", "", nil
+	s.SelectedEntity = nil
 	when(s.hasDoc(), func() {
 		b := s.bounds()
 		s.Layer = choose(b.Valid, clampInt(topmostNonEmptyLayer(s.App.Doc), 0, max(b.Size().Y-1, 0)), 0)
@@ -199,7 +201,8 @@ func (s *State) OpenPath(path string) error {
 	s.syncAfterLoad()
 	b := s.bounds()
 	size := b.Size()
-	desc := choose(b.Valid, fmt.Sprintf("%s · %d × %d × %d · %s 个方块", s.App.Doc.Format.Label(), size.X, size.Y, size.Z, formatCount(s.App.Doc.NonAirCount())), "文件中没有可显示的方块")
+	entityDesc := choose(s.App.Doc.EntityCount() > 0, fmt.Sprintf(" · %d 个实体", s.App.Doc.EntityCount()), "")
+	desc := choose(b.Valid, fmt.Sprintf("%s · %d × %d × %d · %s 个方块%s", s.App.Doc.Format.Label(), size.X, size.Y, size.Z, formatCount(s.App.Doc.NonAirCount()), entityDesc), "文件中没有可显示的方块")
 	s.toast("已打开 "+filepath.Base(path), desc, choose(b.Valid, feedback.ToastSuccess, feedback.ToastWarning))
 	return nil
 }
