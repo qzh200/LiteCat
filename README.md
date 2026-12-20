@@ -15,7 +15,7 @@
   <img alt="UI" src="https://img.shields.io/badge/UI-Lobe%20MyGo%20%2B%20MyGo-4A6CF7?style=flat-square" />
   <img alt="Minecraft" src="https://img.shields.io/badge/Minecraft-1.13+-62B47A?style=flat-square" />
   <img alt="Formats" src="https://img.shields.io/badge/Formats-litematic%20%7C%20schem%20%7C%20schematic%20%7C%20nbt-orange?style=flat-square" />
-  <img alt="License" src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square" />
+  <img alt="License" src="https://img.shields.io/badge/License-MITNC--1.0-blue?style=flat-square" />
   <a href="https://github.com/qzh200/LiteCat/releases"><img alt="Release" src="https://img.shields.io/github/v/release/qzh200/LiteCat?style=flat-square" /></a>
   <a href="https://github.com/qzh200/LiteCat/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/qzh200/LiteCat?style=flat-square&amp;logo=github&amp;label=stars" /></a>
   <a href="https://github.com/qzh200/LiteCat/commits/master"><img alt="Last commit" src="https://img.shields.io/github/last-commit/qzh200/LiteCat?style=flat-square" /></a>
@@ -183,7 +183,7 @@ flowchart TD
 
 ## 许可证
 
-本项目基于 [GNU General Public License v3.0](LICENSE)（GPL-3.0）开源。你可以自由使用、修改和分发本项目，但基于本项目的衍生作品也必须以相同许可证开源。
+本项目采用 [MITNC-1.0 许可证](LICENSE)（MIT + NO CLAUDE）。
 
 ## 致谢与声明
 
